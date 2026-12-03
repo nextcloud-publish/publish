@@ -57,9 +57,9 @@ make publish-worker download from or call back to elsewhere. `ALL` allows any `h
 URL. Unset, empty or with an entry that is not an origin, every `/static-sites` request with a
 valid token gets a `500` that names the cause, so a misconfigured deployment is closed and loud.
 
-publish-worker does not check the URLs again. It still follows up to `DOWNLOAD_MAX_REDIRECTS`
-(default 3) redirects of the download without checking their host, so an open redirect on an
-allowed origin leads elsewhere, and it refuses callbacks to private addresses.
+publish-worker does not check the URLs again. It follows no redirects, neither of the download nor
+of the callback, so an open redirect on an allowed origin leads nowhere. Private addresses are
+allowed, so a Nextcloud on the local network works.
 
 ## Slug check
 
