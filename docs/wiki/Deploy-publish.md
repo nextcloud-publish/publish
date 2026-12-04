@@ -88,6 +88,7 @@ nginx example; replace `publish.example.org`, the certificate paths and `/path/t
 server {
   listen 443 ssl http2;
   listen [::]:443 ssl http2;
+  # Use another domain than Nextcloud, so published pages cannot set cookies for Nextcloud
   server_name publish.example.org;
 
   ssl_certificate /etc/nginx/certificates/publish.example.org/fullchain.pem;
@@ -115,6 +116,12 @@ server {
 
   location /sites/ {
     alias /path/to/publish/sites/;
+    # A location with its own add_header drops the server-level ones, so they are repeated here
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header Referrer-Policy "same-origin" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'" always;
   }
 
   # Only the endpoints of publish; scans such as /wp-admin never reach the app
@@ -127,6 +134,10 @@ server {
   }
 }
 ```
+
+Serve publish from a domain that is not the same site as Nextcloud: for Nextcloud at
+`cloud.example.com`, use `publish.example.org`, not `publish.example.com`. A script on a page of the
+same site can set cookies that the browser sends to Nextcloud.
 
 nginx passes the `Authorization` header on unchanged; another proxy must do the same. A new route
 in publish needs a new entry in the endpoints `location`.
