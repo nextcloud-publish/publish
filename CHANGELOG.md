@@ -22,9 +22,11 @@ sends builds, as `.env.example` describes. Without it, publish refuses every req
 - Unset, empty or with an entry that is not an origin, every `/static-sites` request is a `500`
   that names the cause. `docker/compose.yaml` requires it; the dev stack uses `ALL`.
 - Needs publish-worker 0.8.0, which follows no redirects and allows callbacks to private addresses.
-- The sample nginx config in `Deploy-publish` sends a `Content-Security-Policy` and the security
-  headers with the published sites, and recommends serving them on another domain than Nextcloud,
-  not a subdomain of it.
+- The sample nginx config in `Deploy-publish` sends a `Content-Security-Policy`, a
+  `Permissions-Policy`, `Cross-Origin-Opener-Policy` and the security headers with the published
+  sites, and recommends serving them on another domain than Nextcloud, not a subdomain of it. It
+  serves the sites only to `GET` and `HEAD`, follows no symlinks in `sites/` and hides the nginx
+  version.
 
 ## [0.6.0] - 2026-11-26
 
