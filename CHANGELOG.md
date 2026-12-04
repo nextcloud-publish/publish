@@ -24,9 +24,11 @@ sends builds, as `.env.example` describes. Without it, publish refuses every req
 - Needs publish-worker 0.8.0, which follows no redirects and allows callbacks to private addresses.
 - The sample nginx config in `Deploy-publish` sends a `Content-Security-Policy`, a
   `Permissions-Policy`, `Cross-Origin-Opener-Policy` and the security headers with the published
-  sites, and recommends serving them on another domain than Nextcloud, not a subdomain of it. It
-  serves the sites only to `GET` and `HEAD`, follows no symlinks in `sites/` and hides the nginx
-  version.
+  sites, and recommends serving them on a domain that is not the same site as Nextcloud (another
+  registrable domain, e.g. `publish.example.org` for `cloud.example.com`). The CSP allows no
+  frames and no workers, and `X-Frame-Options` is `DENY`: all sites share one origin, so `'self'`
+  would let one collective frame another. It serves the sites only to `GET` and `HEAD`, follows no
+  symlinks in `sites/` and hides the nginx version.
 
 ## [0.6.0] - 2026-11-26
 
