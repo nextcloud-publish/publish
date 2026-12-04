@@ -21,8 +21,7 @@ sends builds, as `.env.example` describes. Without it, publish refuses every req
   makes publish-worker download from or call back to anywhere. `ALL` lifts the restriction.
 - Unset, empty or with an entry that is not an origin, every `/static-sites` request is a `500`
   that names the cause. `docker/compose.yaml` requires it; the dev stack uses `ALL`.
-- publish-worker still refuses callbacks to private addresses and follows up to 3 redirects of the
-  download to any host; both change in publish-worker.
+- Needs publish-worker 0.8.0, which follows no redirects and allows callbacks to private addresses.
 
 ## [0.6.0] - 2026-11-26
 
