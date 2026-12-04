@@ -30,6 +30,7 @@ services:
       # Must match `heartbeat` in rabbitmq/rabbitmq.conf.
       AMQP_HEARTBEAT: "60"
       PUBLISH_API_TOKEN: "${PUBLISH_API_TOKEN:?set PUBLISH_API_TOKEN in .env}"
+      ALLOWED_NEXTCLOUD_ORIGINS: "${ALLOWED_NEXTCLOUD_ORIGINS:?set ALLOWED_NEXTCLOUD_ORIGINS in .env}"
       LOG_LEVEL: "${LOG_LEVEL:-info}"
       PENDING_TIMEOUT_SECONDS: "${PENDING_TIMEOUT_SECONDS:-600}"
       SENTRY_DSN: "${PUBLISH_SENTRY_DSN:-}"

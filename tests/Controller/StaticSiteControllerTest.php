@@ -9,6 +9,7 @@ use App\Entity\StaticSite;
 use App\Entity\StaticSiteStatus;
 use App\Message\BuildJob;
 use App\Message\BuildOperation;
+use App\Validation\StaticSiteRequestValidator;
 use App\Tests\ResetsStaticSites;
 use Doctrine\ORM\EntityManagerInterface;
 use Monolog\Handler\TestHandler;
@@ -344,7 +345,7 @@ final class StaticSiteControllerTest extends WebTestCase
             server: ['CONTENT_TYPE' => 'application/json'],
             content: json_encode(['data' => self::PAYLOAD], JSON_THROW_ON_ERROR),
         );
-        $response = (new StaticSiteController($bus, new NullLogger(), $entityManager, 600))->create($request);
+        $response = (new StaticSiteController($bus, new NullLogger(), $entityManager, 600, new StaticSiteRequestValidator('https://cloud.somenextcloud.com')))->create($request);
 
         self::assertSame(503, $response->getStatusCode());
         // Through the connection: a failed transaction closes the entity manager.
@@ -503,7 +504,8 @@ final class StaticSiteControllerTest extends WebTestCase
         self::assertCount(0, self::sentToBuilds());
     }
 
-    public function testAPlainHttpUrlIsAccepted(): void
+    /** ALLOWED_NEXTCLOUD_ORIGINS in .env.test lists http://example.org, so plain http is fine on that origin. */
+    public function testPlainHttpUrlsOnAListedHttpOriginAreAccepted(): void
     {
         $client = static::createClient();
         self::postSite($client, [
@@ -513,6 +515,143 @@ final class StaticSiteControllerTest extends WebTestCase
         ], self::AUTH);
 
         self::assertResponseStatusCodeSame(202);
+    }
+
+    // --- allowed nextcloud origins ------------------------------------------
+
+    /**
+     * Provides URLs off every origin of ALLOWED_NEXTCLOUD_ORIGINS in .env.test, most of them dressed up as one on it:
+     * all of them for content_download_url, a selection for callback_status_url.
+     *
+     * @return array<string, array{string, string}> the field and the URL, keyed by case name
+     */
+    public static function provideUrlsOffTheAllowedOrigins(): array
+    {
+        $urls = [
+            'another host' => 'https://evil.example/content.tar.gz',
+            'plain http to an https origin' => 'http://cloud.somenextcloud.com/content.tar.gz',
+            'https to an http origin' => 'https://example.org/content.tar.gz',
+            'another port of an origin' => 'https://cloud.somenextcloud.com:8443/content.tar.gz',
+            'a subdomain of an origin' => 'https://sub.cloud.somenextcloud.com/content.tar.gz',
+            'the parent domain of an origin' => 'https://somenextcloud.com/content.tar.gz',
+            'an origin host as a suffix' => 'https://evilcloud.somenextcloud.com/content.tar.gz',
+            'an origin host as a prefix' => 'https://cloud.somenextcloud.com.evil.example/content.tar.gz',
+            'an origin host as the userinfo' => 'https://cloud.somenextcloud.com@evil.example/content.tar.gz',
+            'an origin host and port as the userinfo' => 'https://cloud.somenextcloud.com:443@evil.example/content.tar.gz',
+            'an origin host before a backslash' => 'https://cloud.somenextcloud.com\@evil.example/content.tar.gz',
+            'an origin in the path' => 'https://evil.example/https://cloud.somenextcloud.com/content.tar.gz',
+            'an origin host in the query' => 'https://evil.example/?@cloud.somenextcloud.com',
+            'an origin host in the fragment' => 'https://evil.example/#@cloud.somenextcloud.com',
+            'a trailing dot' => 'https://cloud.somenextcloud.com./content.tar.gz',
+            'a percent-encoded dot' => 'https://cloud%2Esomenextcloud.com/content.tar.gz',
+            'a Cyrillic homograph' => "https://\u{0441}loud.somenextcloud.com/content.tar.gz",
+            'loopback' => 'http://127.0.0.1/content.tar.gz',
+            'IPv6 loopback' => 'http://[::1]/content.tar.gz',
+            'cloud metadata' => 'http://169.254.169.254/latest/meta-data/',
+            'an internal service' => 'http://postgres:5432/',
+        ];
+        $forCallback = ['another host', 'another port of an origin', 'an origin host as the userinfo', 'cloud metadata', 'an internal service'];
+
+        $out = [];
+        foreach ($urls as $name => $url) {
+            $out['content_download_url: ' . $name] = ['content_download_url', $url];
+            if (\in_array($name, $forCallback, true)) {
+                $out['callback_status_url: ' . $name] = ['callback_status_url', str_replace('content.tar.gz', 'status', $url)];
+            }
+        }
+
+        return $out;
+    }
+
+    #[DataProvider('provideUrlsOffTheAllowedOrigins')]
+    public function testACreateWithAUrlOffTheAllowedOriginsIsABadRequest(string $field, string $url): void
+    {
+        $client = static::createClient();
+        self::postSite($client, [...self::PAYLOAD, $field => $url], self::AUTH);
+
+        self::assertResponseStatusCodeSame(400);
+        self::assertJsonStringEqualsJsonString(
+            (string) json_encode(['data' => ['error_message' => $field . ' origin not allowed']]),
+            (string) $client->getResponse()->getContent(),
+        );
+        self::assertCount(0, self::sentToBuilds());
+        self::assertNull(self::storedSite(self::PAYLOAD['static_site_id']));
+
+        $logged = self::appLogged();
+        self::assertCount(1, $logged);
+        self::assertSame(Level::Warning, $logged[0]->level);
+        self::assertSame('Build request rejected', $logged[0]->message);
+        self::assertSame(['reason' => $field . ' origin not allowed'], $logged[0]->context);
+    }
+
+    /**
+     * Provides URLs on an origin of ALLOWED_NEXTCLOUD_ORIGINS in .env.test.
+     *
+     * @return array<string, array{string}> the URL, keyed by case name
+     */
+    public static function provideUrlsOnTheAllowedOrigins(): array
+    {
+        return [
+            'the first origin' => ['https://cloud.somenextcloud.com/content.tar.gz'],
+            'the second origin' => ['https://cloud.example.org/content.tar.gz'],
+            'the http origin' => ['http://example.org/content.tar.gz'],
+            'the default port, explicit' => ['https://cloud.somenextcloud.com:443/content.tar.gz'],
+            'an upper-case host' => ['https://CLOUD.SomeNextcloud.COM/content.tar.gz'],
+            'an upper-case scheme' => ['HTTPS://cloud.somenextcloud.com/content.tar.gz'],
+        ];
+    }
+
+    #[DataProvider('provideUrlsOnTheAllowedOrigins')]
+    public function testACreateWithUrlsOnTheAllowedOriginsIsEnqueuedUnchanged(string $url): void
+    {
+        $client = static::createClient();
+        self::postSite($client, [...self::PAYLOAD, 'content_download_url' => $url, 'callback_status_url' => $url], self::AUTH);
+
+        self::assertResponseStatusCodeSame(202);
+        $build = self::onlySentBuild();
+        self::assertSame($url, $build->content_download_url);
+        self::assertSame($url, $build->callback_status_url);
+    }
+
+    /**
+     * Provides an update or delete with one URL off the allowed origins.
+     *
+     * @return array<string, array{string, array<string, string>, string}> method, payload and the field, keyed by case name
+     */
+    public static function provideOperationsWithAUrlOffTheAllowedOrigins(): array
+    {
+        $evil = 'https://evil.example/status';
+
+        return [
+            'update, content_download_url' => ['PATCH', [...self::UPDATE, 'content_download_url' => $evil], 'content_download_url'],
+            'update, callback_status_url' => ['PATCH', [...self::UPDATE, 'callback_status_url' => $evil], 'callback_status_url'],
+            'delete, callback_status_url' => ['DELETE', ['callback_status_url' => $evil], 'callback_status_url'],
+        ];
+    }
+
+    /**
+     * An update or delete is checked like a create, and leaves the site as it was.
+     *
+     * @param array<string, string> $payload The request fields.
+     */
+    #[DataProvider('provideOperationsWithAUrlOffTheAllowedOrigins')]
+    public function testAnOperationWithAUrlOffTheAllowedOriginsIsABadRequest(string $method, array $payload, string $field): void
+    {
+        $client = static::createClient();
+        self::givenAStoredSite($client);
+
+        $client->jsonRequest($method, self::SITE_PATH, ['data' => $payload], self::AUTH);
+
+        self::assertResponseStatusCodeSame(400);
+        self::assertJsonStringEqualsJsonString(
+            (string) json_encode(['data' => ['error_message' => $field . ' origin not allowed']]),
+            (string) $client->getResponse()->getContent(),
+        );
+        self::assertCount(0, self::sentToBuilds());
+        $site = self::storedSite(self::PAYLOAD['static_site_id']);
+        self::assertNotNull($site);
+        self::assertSame(StaticSiteStatus::Published, $site->status);
+        self::assertSame(self::PAYLOAD['build_id'], $site->buildId?->toRfc4122());
     }
 
     /**
@@ -947,7 +1086,7 @@ final class StaticSiteControllerTest extends WebTestCase
 
         $bus = $this->createStub(MessageBusInterface::class);
         $bus->method('dispatch')->willThrowException(new TransportException('connection refused'));
-        $controller = new StaticSiteController($bus, new NullLogger(), $entityManager, 600);
+        $controller = new StaticSiteController($bus, new NullLogger(), $entityManager, 600, new StaticSiteRequestValidator('https://cloud.somenextcloud.com'));
 
         $request = Request::create(
             self::SITE_PATH,
@@ -1055,7 +1194,7 @@ final class StaticSiteControllerTest extends WebTestCase
     {
         $entityManager = $this->createStub(EntityManagerInterface::class);
         $entityManager->method('getRepository')->willThrowException(new \RuntimeException('connection refused'));
-        $controller = new StaticSiteController($this->createStub(MessageBusInterface::class), new NullLogger(), $entityManager, 600);
+        $controller = new StaticSiteController($this->createStub(MessageBusInterface::class), new NullLogger(), $entityManager, 600, new StaticSiteRequestValidator('https://cloud.somenextcloud.com'));
 
         $request = Request::create(
             '/static-sites/slug-available',

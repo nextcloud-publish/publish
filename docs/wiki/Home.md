@@ -41,9 +41,11 @@ src/
   Controller/                 HealthController, StaticSiteController
   Security/ApiTokenHandler.php  compares the token, yields the API identity
   Security/RejectedTokenLogger.php  logs a rejected token with the client IP
+  Validation/StaticSiteRequestValidator.php  checks the request bodies of the static-site endpoints and parses ALLOWED_NEXTCLOUD_ORIGINS
   Message/BuildJob.php        the message shape for q.builds
 tests/Controller/             HealthControllerTest, StaticSiteControllerTest, StaticSiteEnqueueTest
-tests/Security/               ApiTokenHandlerTest
+tests/Security/               ApiTokenHandlerTest, AllowedNextcloudOriginsConfigTest
+tests/Validation/             StaticSiteRequestValidatorTest
 tests/OpenApiTest.php         checks the app's answers against openapi.yaml
 openapi.yaml                  the API spec, OpenAPI 3.1
 redocly.yaml                  Redocly lint rules for the spec

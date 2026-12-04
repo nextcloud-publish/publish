@@ -22,7 +22,7 @@ final class StaticSite
 {
     /**
      * @param Uuid $id Identifies the site; chosen by the client, which calls it static_site_id.
-     * @param string $slug The site's unique name, at most as long as StaticSiteController's SAFE_ID allows.
+     * @param string $slug The site's unique name, at most as long as StaticSiteRequestValidator's SAFE_ID allows.
      * @param StaticSiteStatus $status The site's state.
      * @param ?Uuid $buildId The most recently enqueued build, null before the first one.
      */

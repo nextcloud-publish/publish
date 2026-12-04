@@ -39,6 +39,11 @@ services:
             # closed (every request gets a 401).
             $apiToken: '%env(PUBLISH_API_TOKEN)%'
 
+    App\Validation\StaticSiteRequestValidator:
+        arguments:
+            # No default, like the token: unset, blank or invalid fails loudly (500) and closed.
+            $allowedNextcloudOrigins: '%env(ALLOWED_NEXTCLOUD_ORIGINS)%'
+
     App\Controller\StaticSiteController:
         arguments:
             $pendingTimeoutSeconds: '%env(int:PENDING_TIMEOUT_SECONDS)%'

@@ -378,7 +378,10 @@ components:
       type: string
       format: uri
       pattern: '^[Hh][Tt][Tt][Pp][Ss]?://[^/?#]+'
-      description: An `http` or `https` URL with a host.
+      description: |
+        An `http` or `https` URL with a host, on an origin of the deployment's
+        `ALLOWED_NEXTCLOUD_ORIGINS`: the same scheme, host and port, where no port is 80 or 443.
+        `ALL` there allows any. Otherwise `400`, e.g. `content_download_url origin not allowed`.
 
     StaticSiteRequest:
       type: object

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests;
 
 use App\Controller\StaticSiteController;
+use App\Validation\StaticSiteRequestValidator;
 use App\Tests\Controller\StaticSiteControllerTest;
 use App\Tests\Controller\StaticSiteEnqueueTest;
 use App\Tests\ResetsStaticSites;
@@ -209,6 +210,8 @@ final class OpenApiTest extends WebTestCase
 
         return [
             'invalid field' => [json_encode(['data' => [...self::PAYLOAD, 'slug' => '../escape']], JSON_THROW_ON_ERROR), self::AUTH, 400],
+            'content origin not allowed' => [json_encode(['data' => [...self::PAYLOAD, 'content_download_url' => 'https://evil.example/content.tar.gz']], JSON_THROW_ON_ERROR), self::AUTH, 400],
+            'callback origin not allowed' => [json_encode(['data' => [...self::PAYLOAD, 'callback_status_url' => 'https://evil.example/status']], JSON_THROW_ON_ERROR), self::AUTH, 400],
             'body not JSON' => ['{not json', self::AUTH + $json, 400],
             'no token' => [json_encode(['data' => self::PAYLOAD], JSON_THROW_ON_ERROR), $json, 401],
             'wrong token' => [json_encode(['data' => self::PAYLOAD], JSON_THROW_ON_ERROR), ['HTTP_AUTHORIZATION' => 'Bearer wrong-token'], 401],
@@ -237,7 +240,7 @@ final class OpenApiTest extends WebTestCase
         $bus->method('dispatch')->willThrowException(new TransportException('connection refused'));
 
         $request = Request::create('/static-sites', 'POST', content: json_encode(['data' => self::PAYLOAD], JSON_THROW_ON_ERROR));
-        $response = (new StaticSiteController($bus, new NullLogger(), StaticSiteEnqueueTest::emptyEntityManager(), 600))->create($request);
+        $response = (new StaticSiteController($bus, new NullLogger(), StaticSiteEnqueueTest::emptyEntityManager(), 600, new StaticSiteRequestValidator('https://cloud.example.org')))->create($request);
 
         self::assertSame(503, $response->getStatusCode());
         $this->assertAnswerMatchesSpec($response, 'post', '/static-sites');
@@ -299,6 +302,21 @@ final class OpenApiTest extends WebTestCase
             ->executeStatement("UPDATE static_site SET status = 'published'");
         $client->jsonRequest($method, $path, ['data' => $data], self::AUTH);
         self::assertSame(202, $client->getResponse()->getStatusCode());
+        $this->assertAnswerMatchesSpec($client->getResponse(), strtolower($method), '/static-sites/{id}');
+    }
+
+    /**
+     * The origin check runs with the validation, before the site is looked up, so no site is needed.
+     *
+     * @param array<string, string> $data The request fields.
+     */
+    #[DataProvider('siteOperations')]
+    public function testAnUpdateOrDeleteWithACallbackOffTheAllowedOriginsMatchesTheSpec(string $method, array $data): void
+    {
+        $client = static::createClient();
+        $client->jsonRequest($method, '/static-sites/' . self::PAYLOAD['static_site_id'], ['data' => [...$data, 'callback_status_url' => 'https://evil.example/status']], self::AUTH);
+
+        self::assertSame(400, $client->getResponse()->getStatusCode());
         $this->assertAnswerMatchesSpec($client->getResponse(), strtolower($method), '/static-sites/{id}');
     }
 

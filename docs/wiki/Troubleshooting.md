@@ -97,6 +97,8 @@ a Sentry or GlitchTip project. Without them, nothing is sent.
 | Symptom | Log line | Fix |
 | --- | --- | --- |
 | Nextcloud gets `401` | publish: `Rejected API token` | Nextcloud's token must equal `PUBLISH_API_TOKEN` |
+| Nextcloud gets `400 … origin not allowed` | publish: `Build request rejected` with the `reason` | Add Nextcloud's origin, as in its URLs, e.g. `https://cloud.example.org` or `http://192.168.0.123:8080`, to `ALLOWED_NEXTCLOUD_ORIGINS` |
+| Nextcloud gets `500` on every build | publish: `Environment variable not found: "ALLOWED_NEXTCLOUD_ORIGINS"`, `ALLOWED_NEXTCLOUD_ORIGINS is empty` or `… entry is not an origin: …` | Set `ALLOWED_NEXTCLOUD_ORIGINS` to origins only: scheme, host, optional port, no path |
 | Nextcloud gets `502` after an update | none; nginx in `nginx-fpm-gateway` still has the old address of `publish` | `docker compose restart nginx-fpm-gateway` |
 | Nextcloud gets `503` | publish: `Could not enqueue build`; the exception names the cause | Check `docker compose ps`; for a refused login, hash `RABBITMQ_PASSWORD` into `rabbitmq/definitions.json` again |
 | A site is not published | publish-worker: `Build failed`; the exception names the cause | e.g. Nextcloud refused the download |
