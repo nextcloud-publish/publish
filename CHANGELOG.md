@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Before updating, set `ALLOWED_NEXTCLOUD_ORIGINS` in `.env` to the origin of every Nextcloud that
+sends builds, as `.env.example` describes. Without it, publish refuses every request.
+
+### Security
+
+- **Breaking:** `ALLOWED_NEXTCLOUD_ORIGINS` lists the origins of the Nextclouds that send builds:
+  scheme, host and optional port, no path, comma-separated, e.g.
+  `http://192.168.0.123:8080,https://cloud1.com,https://cloud2.de:8443`. `content_download_url`
+  and `callback_status_url` must have the scheme, host and port of one of them, where no port is 80
+  or 443; otherwise a create, update or delete answers `400 content_download_url origin not
+  allowed` or `400 callback_status_url origin not allowed`. A leaked API token alone thus no longer
+  makes publish-worker download from or call back to anywhere. `ALL` lifts the restriction.
+- Unset, empty or with an entry that is not an origin, every `/static-sites` request is a `500`
+  that names the cause. `docker/compose.yaml` requires it; the dev stack uses `ALL`.
+- publish-worker still refuses callbacks to private addresses and follows up to 3 redirects of the
+  download to any host; both change in publish-worker.
+
 ## [0.6.0] - 2026-11-26
 
 Before updating, copy the new `compose.yaml` and set `POSTGRES_PASSWORD` in `.env`, generated as

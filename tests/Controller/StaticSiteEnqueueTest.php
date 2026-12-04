@@ -7,6 +7,7 @@ namespace App\Tests\Controller;
 use App\Controller\StaticSiteController;
 use App\Message\BuildJob;
 use App\Message\BuildOperation;
+use App\Validation\StaticSiteRequestValidator;
 use Doctrine\ORM\EntityManagerInterface;
 use Monolog\Handler\TestHandler;
 use Monolog\Level;
@@ -66,11 +67,38 @@ final class StaticSiteEnqueueTest extends TestCase
      * Builds the controller under test.
      *
      * @param MessageBusInterface $bus The bus the controller dispatches to.
+     * @param string $allowedNextcloudOrigins The value of ALLOWED_NEXTCLOUD_ORIGINS.
      * @return StaticSiteController the controller, logging into $this->logged
      */
-    private function controller(MessageBusInterface $bus): StaticSiteController
+    private function controller(MessageBusInterface $bus, string $allowedNextcloudOrigins = 'https://cloud.example.com'): StaticSiteController
     {
-        return new StaticSiteController($bus, new Logger('app', [$this->logged]), self::emptyEntityManager(), 600);
+        return new StaticSiteController($bus, new Logger('app', [$this->logged]), self::emptyEntityManager(), 600, new StaticSiteRequestValidator($allowedNextcloudOrigins));
+    }
+
+    /**
+     * Returns a bus that fails the test when anything is dispatched.
+     *
+     * @return MessageBusInterface the mock
+     */
+    private function busThatMustNotDispatch(): MessageBusInterface
+    {
+        $bus = $this->createMock(MessageBusInterface::class);
+        $bus->expects($this->never())->method('dispatch');
+
+        return $bus;
+    }
+
+    /**
+     * Returns a bus that accepts every message.
+     *
+     * @return MessageBusInterface the stub
+     */
+    private function acceptingBus(): MessageBusInterface
+    {
+        $bus = $this->createStub(MessageBusInterface::class);
+        $bus->method('dispatch')->willReturnCallback(static fn (object $message): Envelope => new Envelope($message));
+
+        return $bus;
     }
 
     /**
@@ -237,5 +265,76 @@ final class StaticSiteEnqueueTest extends TestCase
             (string) $response->getContent(),
         );
         self::assertTrue($this->logged->hasWarningThatContains('Build request rejected'));
+    }
+
+    // --- allowed nextcloud origins ------------------------------------------
+    // StaticSiteRequestValidatorTest covers what ALLOWED_NEXTCLOUD_ORIGINS allows; these cover how the controller answers it.
+
+    /**
+     * Provides a request of each operation with one URL off the allowed origin.
+     *
+     * @return array<string, array{'create'|'update'|'delete', array<string, string>, string}> operation, payload and the field, keyed by case name
+     */
+    public static function provideRequestsWithAUrlOffTheAllowedOrigin(): array
+    {
+        $evil = 'https://evil.example/content.tar.gz';
+
+        return [
+            'create, content_download_url' => ['create', [...self::PAYLOAD, 'content_download_url' => $evil], 'content_download_url'],
+            'create, callback_status_url' => ['create', [...self::PAYLOAD, 'callback_status_url' => $evil], 'callback_status_url'],
+            'update, content_download_url' => ['update', [...self::PAYLOAD, 'content_download_url' => $evil], 'content_download_url'],
+            'update, callback_status_url' => ['update', [...self::PAYLOAD, 'callback_status_url' => $evil], 'callback_status_url'],
+            'delete, callback_status_url' => ['delete', ['callback_status_url' => $evil], 'callback_status_url'],
+        ];
+    }
+
+    /**
+     * The origin check is part of the validation, so it answers before the site is looked up, for every operation.
+     *
+     * @param 'create'|'update'|'delete' $operation The controller action.
+     * @param array<string, string> $payload The request fields.
+     */
+    #[DataProvider('provideRequestsWithAUrlOffTheAllowedOrigin')]
+    public function testAUrlOffTheAllowedOriginIsABadRequestWithoutDispatching(string $operation, array $payload, string $field): void
+    {
+        $controller = $this->controller($this->busThatMustNotDispatch());
+        $request = self::request($payload);
+        $response = match ($operation) {
+            'create' => $controller->create($request),
+            'update' => $controller->update($request, self::PAYLOAD['static_site_id']),
+            'delete' => $controller->delete($request, self::PAYLOAD['static_site_id']),
+        };
+
+        self::assertSame(Response::HTTP_BAD_REQUEST, $response->getStatusCode());
+        self::assertJsonStringEqualsJsonString(
+            (string) json_encode(['data' => ['error_message' => $field . ' origin not allowed']]),
+            (string) $response->getContent(),
+        );
+
+        $records = $this->logged->getRecords();
+        self::assertCount(1, $records);
+        self::assertSame(Level::Warning, $records[0]->level);
+        self::assertSame(['reason' => $field . ' origin not allowed'], $records[0]->context);
+    }
+
+    public function testAllAllowsAnyUrl(): void
+    {
+        $payload = [
+            ...self::PAYLOAD,
+            'content_download_url' => 'http://collectives-api-mock:8082/content/sample-collective.tar.gz',
+            'callback_status_url' => 'http://collectives-api-mock:8082/status/1234',
+        ];
+        $response = $this->controller($this->acceptingBus(), 'ALL')->create(self::request($payload));
+
+        self::assertSame(Response::HTTP_ACCEPTED, $response->getStatusCode());
+    }
+
+    /** ALL lifts the allowlist, not the URL validation. */
+    public function testAllStillRejectsAnInvalidUrl(): void
+    {
+        $payload = [...self::PAYLOAD, 'content_download_url' => 'file:///etc/passwd'];
+        $response = $this->controller($this->busThatMustNotDispatch(), 'ALL')->create(self::request($payload));
+
+        self::assertSame(Response::HTTP_BAD_REQUEST, $response->getStatusCode());
     }
 }

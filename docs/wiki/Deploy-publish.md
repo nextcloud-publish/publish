@@ -42,7 +42,7 @@ sudo chown -R 10001:10001 sites logs
 cp .env.example .env
 ```
 
-Set the four required values at the top. The comments in the file say how to generate them;
+Set the five required values at the top. The comments in the file say how to generate them;
 the optional values below them have their defaults.
 
 ## 3. Add the RabbitMQ user

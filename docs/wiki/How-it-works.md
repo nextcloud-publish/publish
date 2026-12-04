@@ -48,6 +48,19 @@ publish checks every field of a build request; the
 check them again and uses `static_site_id`, `slug` and `build_id` as directory names, so publish
 is the only check.
 
+`ALLOWED_NEXTCLOUD_ORIGINS` lists the origins of the Nextclouds that send builds: scheme, host and
+optional port, no path, comma-separated, e.g. `http://192.168.0.123:8080,https://cloud1.com`.
+`content_download_url` and `callback_status_url` must have the scheme, host and port of one of
+them, case-insensitive, where no port is 80 or 443, and without subdomains; otherwise a create,
+update or delete answers `400 <field> origin not allowed`. A leaked API token alone thus cannot
+make publish-worker download from or call back to elsewhere. `ALL` allows any `http` or `https`
+URL. Unset, empty or with an entry that is not an origin, every `/static-sites` request with a
+valid token gets a `500` that names the cause, so a misconfigured deployment is closed and loud.
+
+publish-worker does not check the URLs again. It follows no redirects, neither of the download nor
+of the callback, so an open redirect on an allowed origin leads nowhere. Private addresses are
+allowed, so a Nextcloud on the local network works.
+
 ## Slug check
 
 `POST /static-sites/slug-available` with `{"data": {"slug": "..."}}` answers
