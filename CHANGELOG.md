@@ -10,6 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Before updating, set `ALLOWED_NEXTCLOUD_ORIGINS` in `.env` to the origin of every Nextcloud that
 sends builds, as `.env.example` describes. Without it, publish refuses every request.
 
+Before updating, empty `static_site` (`TRUNCATE static_site`) and remove the published sites: the
+new migration links every site to a collective, which an existing site does not have, so it fails
+on any entry and the `publish` container does not start.
+
+### Added
+
+- **Breaking:** a create, an update and a delete require `nextcloud_instance_id`, the `instanceid` of the
+  Nextcloud, and `collective_id`, the collective's id there, a string or an integer. Together they
+  identify the collective a site belongs to, stored in the new `collective` table; an integer
+  `collective_id` is stored as its decimal string. A site never moves to another collective, and
+  only its own collective removes it: an update or delete with other ids answers
+  `409 collective does not match`.
+
 ### Security
 
 - **Breaking:** `ALLOWED_NEXTCLOUD_ORIGINS` lists the origins of the Nextclouds that send builds:

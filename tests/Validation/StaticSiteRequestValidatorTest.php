@@ -11,6 +11,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * Covers the ALLOWED_NEXTCLOUD_ORIGINS part of App\Validation\StaticSiteRequestValidator: which values are usable,
  * and which URLs they allow, checked through validateDelete()'s callback_status_url.
+ * Also covers nextcloud_instance_id and collective_id of a create, an update and a delete.
  * StaticSiteControllerTest checks the URL bypasses through the kernel, AllowedNextcloudOriginsConfigTest
  * what a misconfigured deployment answers.
  */
@@ -27,7 +28,7 @@ final class StaticSiteRequestValidatorTest extends TestCase
     private static function allows(StaticSiteRequestValidator $validator, string $url): bool
     {
         try {
-            $validator->validateDelete(['callback_status_url' => $url]);
+            $validator->validateDelete([...self::DELETE, 'callback_status_url' => $url]);
         } catch (\InvalidArgumentException $e) {
             self::assertSame('callback_status_url origin not allowed', $e->getMessage(), $url);
             return false;
@@ -168,5 +169,174 @@ final class StaticSiteRequestValidatorTest extends TestCase
             self::assertTrue(self::allows($origins, 'http://collectives-api-mock:8082/content/sample-collective.tar.gz'), $value);
             self::assertTrue(self::allows($origins, 'https://elsewhere.example/status'), $value);
         }
+    }
+
+    // --- nextcloud_instance_id and collective_id -----------------------------
+
+    /** A valid create payload, on an origin of ORIGINS. */
+    private const CREATE = [
+        'static_site_id' => '0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
+        'build_id' => '0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b',
+        'slug' => 'some_collective',
+        'nextcloud_instance_id' => 'ocabcdef1234',
+        'collective_id' => '42-some-collective',
+        'title' => 'Some Collective',
+        'content_download_url' => 'https://cloud1.com/content.tar.gz',
+        'callback_status_url' => 'https://cloud1.com/status',
+    ];
+
+    /** A valid update payload, on an origin of ORIGINS. */
+    private const UPDATE = [
+        'build_id' => '0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5c',
+        'nextcloud_instance_id' => 'ocabcdef1234',
+        'collective_id' => '42-some-collective',
+        'title' => 'Some Collective',
+        'content_download_url' => 'https://cloud1.com/content.tar.gz',
+        'callback_status_url' => 'https://cloud1.com/status',
+    ];
+
+    /** A valid delete payload, on an origin of ORIGINS. */
+    private const DELETE = [
+        'nextcloud_instance_id' => 'ocabcdef1234',
+        'collective_id' => '42-some-collective',
+        'callback_status_url' => 'https://cloud1.com/status',
+    ];
+
+    /**
+     * Validates $payload as a create, an update or a delete.
+     *
+     * @param string $operation `create`, `update` or `delete`.
+     * @param array<mixed> $payload The decoded fields.
+     * @return array{nextcloud_instance_id: string, collective_id: string} the checked collective fields
+     */
+    private static function validate(string $operation, array $payload): array
+    {
+        $validator = new StaticSiteRequestValidator(self::ORIGINS);
+        $fields = match ($operation) {
+            'create' => $validator->validateCreate($payload),
+            'update' => $validator->validateUpdate($payload),
+            'delete' => $validator->validateDelete($payload),
+            default => throw new \LogicException('unknown operation ' . $operation),
+        };
+
+        return ['nextcloud_instance_id' => $fields['nextcloud_instance_id'], 'collective_id' => $fields['collective_id']];
+    }
+
+    /**
+     * Provides a create, an update and a delete payload.
+     *
+     * @return array<string, array{string, array<string, string>}> the operation and its payload, keyed by operation
+     */
+    public static function provideCollectiveOperations(): array
+    {
+        return [
+            'create' => ['create', self::CREATE],
+            'update' => ['update', self::UPDATE],
+            'delete' => ['delete', self::DELETE],
+        ];
+    }
+
+    /** @param array<string, string> $payload The valid payload. */
+    #[DataProvider('provideCollectiveOperations')]
+    public function testBothIdsArePassedOnAsSent(string $operation, array $payload): void
+    {
+        self::assertSame(
+            ['nextcloud_instance_id' => 'ocabcdef1234', 'collective_id' => '42-some-collective'],
+            self::validate($operation, $payload),
+        );
+    }
+
+    /**
+     * Collectives may send its integer id as a JSON number; `42` and `"42"` must be one collective.
+     *
+     * @param array<string, string> $payload The valid payload.
+     */
+    #[DataProvider('provideCollectiveOperations')]
+    public function testAnIntegerCollectiveIdBecomesItsDecimalString(string $operation, array $payload): void
+    {
+        self::assertSame('42', self::validate($operation, [...$payload, 'collective_id' => 42])['collective_id']);
+    }
+
+    /** The column limits are inclusive. */
+    public function testBothIdsMayBeAsLongAsTheirColumns(): void
+    {
+        $fields = self::validate('create', [
+            ...self::CREATE,
+            'nextcloud_instance_id' => str_repeat('a', StaticSiteRequestValidator::MAX_NEXTCLOUD_INSTANCE_ID_LENGTH),
+            'collective_id' => str_repeat('ä', StaticSiteRequestValidator::MAX_COLLECTIVE_ID_LENGTH),
+        ]);
+
+        self::assertSame(StaticSiteRequestValidator::MAX_NEXTCLOUD_INSTANCE_ID_LENGTH, mb_strlen($fields['nextcloud_instance_id']));
+        self::assertSame(StaticSiteRequestValidator::MAX_COLLECTIVE_ID_LENGTH, mb_strlen($fields['collective_id']));
+    }
+
+    /**
+     * Provides every invalid collective value once for each operation, with the message of the 400.
+     *
+     * @return array<string, array{string, array<string, mixed>, string}> operation, payload and message, keyed by case name
+     */
+    public static function provideInvalidCollectiveFields(): array
+    {
+        $instanceIdMessage = 'nextcloud_instance_id must be a non-empty string of at most 64 characters';
+        $collectiveIdMessage = 'collective_id must be an integer or a non-empty string of at most 255 characters';
+        $cases = [
+            'nextcloud_instance_id empty' => ['nextcloud_instance_id', '', $instanceIdMessage],
+            'nextcloud_instance_id an integer' => ['nextcloud_instance_id', 42, $instanceIdMessage],
+            'nextcloud_instance_id an array' => ['nextcloud_instance_id', ['oc1'], $instanceIdMessage],
+            'nextcloud_instance_id too long' => ['nextcloud_instance_id', str_repeat('a', 65), $instanceIdMessage],
+            'collective_id empty' => ['collective_id', '', $collectiveIdMessage],
+            'collective_id a float' => ['collective_id', 4.2, $collectiveIdMessage],
+            'collective_id a boolean' => ['collective_id', true, $collectiveIdMessage],
+            'collective_id an array' => ['collective_id', ['42'], $collectiveIdMessage],
+            'collective_id too long' => ['collective_id', str_repeat('a', 256), $collectiveIdMessage],
+        ];
+
+        $out = [];
+        foreach (self::provideCollectiveOperations() as $operation => [, $payload]) {
+            foreach ($cases as $name => [$field, $value, $message]) {
+                $out[$operation . ': ' . $name] = [$operation, [...$payload, $field => $value], $message];
+            }
+        }
+
+        return $out;
+    }
+
+    /** @param array<string, mixed> $payload The payload with one invalid field. */
+    #[DataProvider('provideInvalidCollectiveFields')]
+    public function testAnInvalidCollectiveFieldIsRejected(string $operation, array $payload, string $message): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage($message);
+
+        self::validate($operation, $payload);
+    }
+
+    /**
+     * Provides each operation missing one of the two fields.
+     *
+     * @return array<string, array{string, array<string, string>}> operation and payload, keyed by case name
+     */
+    public static function provideMissingCollectiveFields(): array
+    {
+        $out = [];
+        foreach (self::provideCollectiveOperations() as $operation => [, $payload]) {
+            foreach (['nextcloud_instance_id', 'collective_id'] as $field) {
+                $incomplete = $payload;
+                unset($incomplete[$field]);
+                $out[$operation . ' without ' . $field] = [$operation, $incomplete];
+            }
+        }
+
+        return $out;
+    }
+
+    /** @param array<string, string> $payload The payload without one of the fields. */
+    #[DataProvider('provideMissingCollectiveFields')]
+    public function testBothFieldsAreRequired(string $operation, array $payload): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('missing required fields');
+
+        self::validate($operation, $payload);
     }
 }

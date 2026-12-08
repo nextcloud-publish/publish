@@ -72,20 +72,28 @@ site took the slug in between.
 
 | Request | Operation | Fields under `data` |
 | --- | --- | --- |
-| `POST /static-sites` | `create` | `static_site_id`, `build_id`, `slug`, `title`, `content_download_url`, `callback_status_url`, `render_options` |
-| `PATCH /static-sites/{id}` | `update` | `build_id`, `title`, `content_download_url`, `callback_status_url`, optional `render_options` |
-| `DELETE /static-sites/{id}` | `delete` | `callback_status_url` |
+| `POST /static-sites` | `create` | `static_site_id`, `build_id`, `slug`, `nextcloud_instance_id`, `collective_id`, `title`, `content_download_url`, `callback_status_url`, `render_options` |
+| `PATCH /static-sites/{id}` | `update` | `build_id`, `nextcloud_instance_id`, `collective_id`, `title`, `content_download_url`, `callback_status_url`, optional `render_options` |
+| `DELETE /static-sites/{id}` | `delete` | `nextcloud_instance_id`, `collective_id`, `callback_status_url` |
 
 Collectives generates both ids, `static_site_id` and the `build_id` of every create and update, as UUIDv7.
 `StaticSiteController` stores the site in `static_site` as `pending` with the request's
 `build_id`, commits, then dispatches the build. A failed dispatch undoes the write: a create leaves
 no entry, an update or delete leaves the entry as it was.
 
+Every site belongs to one collective. `collective_id` is only unique within one Nextcloud
+instance, so `nextcloud_instance_id` and `collective_id` together identify it, as the primary key
+of the `collective` table. A create links the site to that collective, storing the collective
+with its first site; an integer `collective_id` is stored as its decimal string. publish does not
+remove a collective, also not with its last site.
+
 A create answers `409` when the `static_site_id` is already stored or another site holds the
-`slug`. An update or delete answers `404` for an unknown id, and `409` while the site's last
+`slug`. An update or delete answers `404` for an unknown id, `409` when its
+`nextcloud_instance_id` and `collective_id` are not the site's, and `409` while the site's last
 operation is pending, unless it has been pending for longer than `PENDING_TIMEOUT_SECONDS`
-(default 600). An update also answers `409` when its `build_id` does not sort after the stored
-one, so a repeated or stale request changes nothing. An update keeps the site's `slug`.
+(default 600). A site never moves to another collective, and only its own collective removes it.
+An update also answers `409` when its `build_id` does not sort after the stored one, so a
+repeated or stale request changes nothing. An update keeps the site's `slug`.
 
 A `202` has no body. Every `400`, `404`, `409` and `503` from these endpoints has the body
 `{"data": {"error_message": "..."}}`.

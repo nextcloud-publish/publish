@@ -33,6 +33,8 @@ final class StaticSiteEnqueueTest extends TestCase
     private const PAYLOAD = [
         'static_site_id' => '0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
         'build_id' => '0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b',
+        'nextcloud_instance_id' => 'ocabcdef1234',
+        'collective_id' => '42-some-collective',
         'content_download_url' => 'https://cloud.example.com/collectives/publish/0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
         'callback_status_url' => 'https://cloud.example.com/collectives/publish/0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
         'slug' => 'some_collective',
@@ -284,7 +286,7 @@ final class StaticSiteEnqueueTest extends TestCase
             'create, callback_status_url' => ['create', [...self::PAYLOAD, 'callback_status_url' => $evil], 'callback_status_url'],
             'update, content_download_url' => ['update', [...self::PAYLOAD, 'content_download_url' => $evil], 'content_download_url'],
             'update, callback_status_url' => ['update', [...self::PAYLOAD, 'callback_status_url' => $evil], 'callback_status_url'],
-            'delete, callback_status_url' => ['delete', ['callback_status_url' => $evil], 'callback_status_url'],
+            'delete, callback_status_url' => ['delete', [...self::PAYLOAD, 'callback_status_url' => $evil], 'callback_status_url'],
         ];
     }
 

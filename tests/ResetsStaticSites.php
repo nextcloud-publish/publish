@@ -7,7 +7,7 @@ namespace App\Tests;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
- * Empties static_site after each test of a kernel test case, so every test can create the same site.
+ * Empties static_site and collective after each test of a kernel test case, so every test can create the same site.
  * After the kernel is shut down the container is gone, so this runs before the parent's tearDown().
  */
 trait ResetsStaticSites
@@ -15,7 +15,7 @@ trait ResetsStaticSites
     protected function tearDown(): void
     {
         if (static::$booted) {
-            static::getContainer()->get(EntityManagerInterface::class)->getConnection()->executeStatement('TRUNCATE static_site');
+            static::getContainer()->get(EntityManagerInterface::class)->getConnection()->executeStatement('TRUNCATE static_site, collective');
         }
 
         parent::tearDown();

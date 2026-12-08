@@ -76,6 +76,8 @@ final class AllowedNextcloudOriginsConfigTest extends WebTestCase
             'create' => ['POST', '/static-sites', [
                 'static_site_id' => '0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
                 'build_id' => '0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b',
+                'nextcloud_instance_id' => 'ocabcdef1234',
+                'collective_id' => '42-some-collective',
                 'slug' => 'some_collective',
                 'title' => 'Some Collective',
                 'content_download_url' => $url,
@@ -83,11 +85,17 @@ final class AllowedNextcloudOriginsConfigTest extends WebTestCase
             ]],
             'update' => ['PATCH', self::SITE_PATH, [
                 'build_id' => '0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5c',
+                'nextcloud_instance_id' => 'ocabcdef1234',
+                'collective_id' => '42-some-collective',
                 'title' => 'Some Collective',
                 'content_download_url' => $url,
                 'callback_status_url' => $url,
             ]],
-            'delete' => ['DELETE', self::SITE_PATH, ['callback_status_url' => $url]],
+            'delete' => ['DELETE', self::SITE_PATH, [
+                'nextcloud_instance_id' => 'ocabcdef1234',
+                'collective_id' => '42-some-collective',
+                'callback_status_url' => $url,
+            ]],
             'slug check' => ['POST', '/static-sites/slug-available', ['slug' => 'some_collective']],
         ];
     }

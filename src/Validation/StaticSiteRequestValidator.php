@@ -41,6 +41,12 @@ final class StaticSiteRequestValidator
     /** Rendered into every page's header; escaped downstream, but not unbounded. */
     private const MAX_TITLE_LENGTH = 200;
 
+    /** The longest nextcloud_instance_id, as long as Collective's column; Nextcloud's instanceid is `oc` and 10 random characters. */
+    public const MAX_NEXTCLOUD_INSTANCE_ID_LENGTH = 64;
+
+    /** The longest collective_id, as long as Collective's column; an integer id, or one joined with the collective's name. */
+    public const MAX_COLLECTIVE_ID_LENGTH = 255;
+
     /** The ALLOWED_NEXTCLOUD_ORIGINS value that allows any URL. */
     private const ALL = 'ALL';
 
@@ -72,21 +78,23 @@ final class StaticSiteRequestValidator
     }
 
     /**
-     * Returns the fields of a create, title trimmed and both ids in lower-case canonical form.
-     * Every value must be a string: anything else would reach BuildJob's `string` type as a TypeError instead of a 400.
+     * Returns the fields of a create, title trimmed, both UUIDs in lower-case canonical form and collective_id as a string.
+     * Every value must be a string, collective_id also an integer: anything else would reach a `string` type as a TypeError instead of a 400.
      *
      * @param array<mixed> $payload The decoded fields.
-     * @return array{static_site_id: string, build_id: string, slug: string, title: string, content_download_url: string, callback_status_url: string, render_options: mixed} the checked fields
+     * @return array{static_site_id: string, build_id: string, slug: string, nextcloud_instance_id: string, collective_id: string, title: string, content_download_url: string, callback_status_url: string, render_options: mixed} the checked fields
      * @throws \InvalidArgumentException with the error message for the 400 when $payload is invalid
      */
     public function validateCreate(array $payload): array
     {
-        $this->requireFields($payload, ['static_site_id', 'build_id', 'slug', 'title', 'content_download_url', 'callback_status_url']);
+        $this->requireFields($payload, ['static_site_id', 'build_id', 'slug', 'nextcloud_instance_id', 'collective_id', 'title', 'content_download_url', 'callback_status_url']);
 
         return [
             'static_site_id' => $this->validateUuidV7($payload['static_site_id'], 'static_site_id'),
             'build_id' => $this->validateUuidV7($payload['build_id'], 'build_id'),
             'slug' => $this->validateSafeId($payload['slug'], 'slug'),
+            'nextcloud_instance_id' => $this->validateNextcloudInstanceId($payload['nextcloud_instance_id']),
+            'collective_id' => $this->validateCollectiveId($payload['collective_id']),
             'content_download_url' => $this->validateUrl($payload['content_download_url'], 'content_download_url'),
             'callback_status_url' => $this->validateUrl($payload['callback_status_url'], 'callback_status_url'),
             'title' => $this->validateTitle($payload['title']),
@@ -98,15 +106,17 @@ final class StaticSiteRequestValidator
      * Returns the fields of an update.
      *
      * @param array<mixed> $payload The decoded fields.
-     * @return array{build_id: string, title: string, content_download_url: string, callback_status_url: string, render_options: mixed} the checked fields
+     * @return array{build_id: string, nextcloud_instance_id: string, collective_id: string, title: string, content_download_url: string, callback_status_url: string, render_options: mixed} the checked fields
      * @throws \InvalidArgumentException with the error message for the 400 when $payload is invalid
      */
     public function validateUpdate(array $payload): array
     {
-        $this->requireFields($payload, ['build_id', 'title', 'content_download_url', 'callback_status_url']);
+        $this->requireFields($payload, ['build_id', 'nextcloud_instance_id', 'collective_id', 'title', 'content_download_url', 'callback_status_url']);
 
         return [
             'build_id' => $this->validateUuidV7($payload['build_id'], 'build_id'),
+            'nextcloud_instance_id' => $this->validateNextcloudInstanceId($payload['nextcloud_instance_id']),
+            'collective_id' => $this->validateCollectiveId($payload['collective_id']),
             'content_download_url' => $this->validateUrl($payload['content_download_url'], 'content_download_url'),
             'callback_status_url' => $this->validateUrl($payload['callback_status_url'], 'callback_status_url'),
             'title' => $this->validateTitle($payload['title']),
@@ -118,14 +128,16 @@ final class StaticSiteRequestValidator
      * Returns the fields of a delete.
      *
      * @param array<mixed> $payload The decoded fields.
-     * @return array{callback_status_url: string} the checked fields
+     * @return array{nextcloud_instance_id: string, collective_id: string, callback_status_url: string} the checked fields
      * @throws \InvalidArgumentException with the error message for the 400 when $payload is invalid
      */
     public function validateDelete(array $payload): array
     {
-        $this->requireFields($payload, ['callback_status_url']);
+        $this->requireFields($payload, ['nextcloud_instance_id', 'collective_id', 'callback_status_url']);
 
         return [
+            'nextcloud_instance_id' => $this->validateNextcloudInstanceId($payload['nextcloud_instance_id']),
+            'collective_id' => $this->validateCollectiveId($payload['collective_id']),
             'callback_status_url' => $this->validateUrl($payload['callback_status_url'], 'callback_status_url'),
         ];
     }
@@ -195,6 +207,51 @@ final class StaticSiteRequestValidator
         }
 
         return Uuid::fromString($value)->toRfc4122();
+    }
+
+    /**
+     * Returns $value when it is a string of 1 to MAX_NEXTCLOUD_INSTANCE_ID_LENGTH characters.
+     * The id is stored and compared, never used as a path, so any characters pass.
+     *
+     * @param mixed $value The value to check.
+     * @return string $value
+     * @throws \InvalidArgumentException if $value is not such a string
+     */
+    private function validateNextcloudInstanceId(mixed $value): string
+    {
+        if (!\is_string($value) || $value === '' || mb_strlen($value) > self::MAX_NEXTCLOUD_INSTANCE_ID_LENGTH) {
+            throw new \InvalidArgumentException(sprintf(
+                'nextcloud_instance_id must be a non-empty string of at most %d characters',
+                self::MAX_NEXTCLOUD_INSTANCE_ID_LENGTH,
+            ));
+        }
+
+        return $value;
+    }
+
+    /**
+     * Returns $value as a string when it is an integer or a string of 1 to MAX_COLLECTIVE_ID_LENGTH characters.
+     * Collectives may send its integer id as a JSON number; it is stored as its decimal string, so `42` and `"42"` are one collective.
+     * The id is stored and compared, never used as a path, so any characters pass.
+     *
+     * @param mixed $value The value to check.
+     * @return string $value as a string
+     * @throws \InvalidArgumentException if $value is neither
+     */
+    private function validateCollectiveId(mixed $value): string
+    {
+        if (\is_int($value)) {
+            return (string) $value;
+        }
+
+        if (!\is_string($value) || $value === '' || mb_strlen($value) > self::MAX_COLLECTIVE_ID_LENGTH) {
+            throw new \InvalidArgumentException(sprintf(
+                'collective_id must be an integer or a non-empty string of at most %d characters',
+                self::MAX_COLLECTIVE_ID_LENGTH,
+            ));
+        }
+
+        return $value;
     }
 
     /**
