@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Controller;
 
 use App\Controller\StaticSiteController;
+use App\Entity\Collective;
 use App\Entity\StaticSite;
 use App\Entity\StaticSiteStatus;
 use App\Message\BuildJob;
@@ -41,10 +42,18 @@ final class StaticSiteControllerTest extends WebTestCase
     /** Server parameters carrying the bearer token POST /static-sites requires. */
     private const AUTH = ['HTTP_AUTHORIZATION' => 'Bearer ' . self::TOKEN];
 
+    /** The Nextcloud instance every request here comes from. */
+    private const INSTANCE_ID = 'ocabcdef1234';
+
+    /** The collective every site here belongs to. */
+    private const COLLECTIVE_ID = '42-some-collective';
+
     /** A complete, valid build request payload. */
     private const PAYLOAD = [
         'static_site_id' => '0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
         'build_id' => '0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b',
+        'nextcloud_instance_id' => self::INSTANCE_ID,
+        'collective_id' => self::COLLECTIVE_ID,
         'slug' => 'some_collective',
         'title' => 'Some Collective',
         'content_download_url' => 'https://cloud.somenextcloud.com/collectives/publish/0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
@@ -203,6 +212,104 @@ final class StaticSiteControllerTest extends WebTestCase
         self::assertSame(StaticSiteStatus::Pending, $site->status);
         self::assertNotNull($site->buildId);
         self::assertSame($build->build_id, $site->buildId->toRfc4122());
+        self::assertSame(self::INSTANCE_ID, $site->collective->nextcloudInstanceId);
+        self::assertSame(self::COLLECTIVE_ID, $site->collective->collectiveId);
+    }
+
+    /**
+     * Returns the stored collectives as [nextcloud_instance_id, collective_id] pairs, ordered.
+     *
+     * @return list<array{string, string}> the pairs
+     */
+    private static function storedCollectives(): array
+    {
+        $collectives = static::getContainer()->get(EntityManagerInterface::class)
+            ->getRepository(Collective::class)
+            ->findBy([], ['nextcloudInstanceId' => 'ASC', 'collectiveId' => 'ASC']);
+
+        return array_map(
+            static fn (Collective $collective): array => [$collective->nextcloudInstanceId, $collective->collectiveId],
+            $collectives,
+        );
+    }
+
+    public function testSitesOfOneCollectiveShareItsEntry(): void
+    {
+        $client = static::createClient();
+        self::postSite($client, self::PAYLOAD, self::AUTH);
+        self::assertResponseStatusCodeSame(202);
+
+        self::postSite($client, [
+            ...self::PAYLOAD,
+            'static_site_id' => '0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c71',
+            'slug' => 'another_slug',
+        ], self::AUTH);
+        self::assertResponseStatusCodeSame(202);
+
+        self::assertSame([[self::INSTANCE_ID, self::COLLECTIVE_ID]], self::storedCollectives());
+    }
+
+    /** collective_id is only unique within one instance, so the same one from another instance is another collective. */
+    public function testTheSameCollectiveIdOnAnotherInstanceIsAnotherCollective(): void
+    {
+        $client = static::createClient();
+        self::postSite($client, self::PAYLOAD, self::AUTH);
+        self::assertResponseStatusCodeSame(202);
+
+        self::postSite($client, [
+            ...self::PAYLOAD,
+            'static_site_id' => '0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c71',
+            'slug' => 'another_slug',
+            'nextcloud_instance_id' => 'ocother56789',
+        ], self::AUTH);
+        self::assertResponseStatusCodeSame(202);
+
+        self::assertSame(
+            [[self::INSTANCE_ID, self::COLLECTIVE_ID], ['ocother56789', self::COLLECTIVE_ID]],
+            self::storedCollectives(),
+        );
+    }
+
+    /** An integer and its decimal string name one collective. */
+    public function testAnIntegerCollectiveIdIsStoredAsAString(): void
+    {
+        $client = static::createClient();
+        self::postSite($client, [...self::PAYLOAD, 'collective_id' => 42], self::AUTH);
+
+        self::assertResponseStatusCodeSame(202);
+        self::assertSame([[self::INSTANCE_ID, '42']], self::storedCollectives());
+    }
+
+    /**
+     * Provides values that are not a valid nextcloud_instance_id or collective_id.
+     * StaticSiteRequestValidatorTest covers them in full; these check the 400 through the kernel and the spec.
+     *
+     * @return array<string, array{string, mixed}> field name and invalid value, keyed by case name
+     */
+    public static function provideInvalidCollectiveIds(): array
+    {
+        return [
+            'nextcloud_instance_id: empty' => ['nextcloud_instance_id', ''],
+            'nextcloud_instance_id: an integer' => ['nextcloud_instance_id', 42],
+            'nextcloud_instance_id: too long' => ['nextcloud_instance_id', str_repeat('a', 65)],
+            'collective_id: empty' => ['collective_id', ''],
+            'collective_id: a float' => ['collective_id', 4.2],
+            'collective_id: an array' => ['collective_id', ['42']],
+            'collective_id: too long' => ['collective_id', str_repeat('a', 256)],
+        ];
+    }
+
+    /** Without the type checks, a TypeError from Collective would be caught as a 503. */
+    #[DataProvider('provideInvalidCollectiveIds')]
+    public function testAnInvalidCollectiveIsABadRequest(string $field, mixed $value): void
+    {
+        $client = static::createClient();
+        self::postSite($client, [...self::PAYLOAD, $field => $value], self::AUTH);
+
+        self::assertResponseStatusCodeSame(400);
+        self::assertStringContainsString($field, (string) $client->getResponse()->getContent());
+        self::assertCount(0, self::sentToBuilds());
+        self::assertSame([], self::storedCollectives());
     }
 
     /** The id is a primary key and a directory name, so one site must not arrive in two spellings. */
@@ -387,6 +494,8 @@ final class StaticSiteControllerTest extends WebTestCase
         self::postSite($client, [
             'static_site_id' => '0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
             'build_id' => '0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b',
+            'nextcloud_instance_id' => self::INSTANCE_ID,
+            'collective_id' => self::COLLECTIVE_ID,
             'slug' => 'my-team-handbook',
             'title' => 'My Team Handbook',
             'content_download_url' => 'https://cloud.somenextcloud.com/collectives/publish/0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
@@ -437,6 +546,8 @@ final class StaticSiteControllerTest extends WebTestCase
         self::postSite($client, [
             'static_site_id' => '0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
             'build_id' => '0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b',
+            'nextcloud_instance_id' => self::INSTANCE_ID,
+            'collective_id' => self::COLLECTIVE_ID,
             'slug' => 'some_collective',
             'title' => 'Some Collective',
             'content_download_url' => 'https://cloud.somenextcloud.com/collectives/publish/0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
@@ -457,6 +568,8 @@ final class StaticSiteControllerTest extends WebTestCase
         self::postSite($client, [
             'static_site_id' => '0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
             'build_id' => '0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b',
+            'nextcloud_instance_id' => self::INSTANCE_ID,
+            'collective_id' => self::COLLECTIVE_ID,
             'slug' => ['not', 'a', 'string'],
             'title' => 'Some Collective',
             'content_download_url' => 'https://cloud.somenextcloud.com/collectives/publish/0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
@@ -625,7 +738,7 @@ final class StaticSiteControllerTest extends WebTestCase
         return [
             'update, content_download_url' => ['PATCH', [...self::UPDATE, 'content_download_url' => $evil], 'content_download_url'],
             'update, callback_status_url' => ['PATCH', [...self::UPDATE, 'callback_status_url' => $evil], 'callback_status_url'],
-            'delete, callback_status_url' => ['DELETE', ['callback_status_url' => $evil], 'callback_status_url'],
+            'delete, callback_status_url' => ['DELETE', [...self::DELETE, 'callback_status_url' => $evil], 'callback_status_url'],
         ];
     }
 
@@ -676,6 +789,8 @@ final class StaticSiteControllerTest extends WebTestCase
         self::postSite($client, [
             'static_site_id' => '0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
             'build_id' => '0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b',
+            'nextcloud_instance_id' => self::INSTANCE_ID,
+            'collective_id' => self::COLLECTIVE_ID,
             'slug' => 'some_collective',
             'title' => $title,
             'content_download_url' => 'https://cloud.somenextcloud.com/collectives/publish/0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
@@ -693,6 +808,8 @@ final class StaticSiteControllerTest extends WebTestCase
         self::postSite($client, [
             'static_site_id' => '0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
             'build_id' => '0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b',
+            'nextcloud_instance_id' => self::INSTANCE_ID,
+            'collective_id' => self::COLLECTIVE_ID,
             'slug' => 'some_collective',
             'content_download_url' => 'https://cloud.somenextcloud.com/collectives/publish/0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
             'callback_status_url' => 'https://cloud.somenextcloud.com/collectives/publish/0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
@@ -824,6 +941,8 @@ final class StaticSiteControllerTest extends WebTestCase
     /** A complete, valid update payload. */
     private const UPDATE = [
         'build_id' => self::NEXT_BUILD_ID,
+        'nextcloud_instance_id' => self::INSTANCE_ID,
+        'collective_id' => self::COLLECTIVE_ID,
         'title' => 'Some Collective, revised',
         'content_download_url' => 'https://cloud.somenextcloud.com/collectives/publish/0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
         'callback_status_url' => 'https://cloud.somenextcloud.com/collectives/publish/0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
@@ -831,6 +950,8 @@ final class StaticSiteControllerTest extends WebTestCase
 
     /** A complete, valid delete payload. */
     private const DELETE = [
+        'nextcloud_instance_id' => self::INSTANCE_ID,
+        'collective_id' => self::COLLECTIVE_ID,
         'callback_status_url' => 'https://cloud.somenextcloud.com/collectives/publish/0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
     ];
 
@@ -894,6 +1015,64 @@ final class StaticSiteControllerTest extends WebTestCase
         self::assertResponseStatusCodeSame(202);
         self::assertSame('some_collective', self::onlySentBuild()->slug);
         self::assertSame('some_collective', self::storedSite(self::PAYLOAD['static_site_id'])?->slug);
+    }
+
+    /**
+     * Provides update and delete payloads naming another collective than PAYLOAD's.
+     *
+     * @return array<string, array{string, array<string, string>}> method and payload, keyed by case name
+     */
+    public static function provideOtherCollectives(): array
+    {
+        $cases = [];
+        foreach (['update' => ['PATCH', self::UPDATE], 'delete' => ['DELETE', self::DELETE]] as $name => [$method, $payload]) {
+            $cases[$name . ', another collective_id'] = [$method, [...$payload, 'collective_id' => '43-other-collective']];
+            $cases[$name . ', another nextcloud_instance_id'] = [$method, [...$payload, 'nextcloud_instance_id' => 'ocother56789']];
+        }
+
+        return $cases;
+    }
+
+    /**
+     * A site never moves to another collective, and only its own collective removes it,
+     * so an update or delete naming another one changes nothing.
+     *
+     * @param string $method The HTTP method.
+     * @param array<string, string> $payload The request fields.
+     */
+    #[DataProvider('provideOtherCollectives')]
+    public function testAnUpdateOrDeleteForAnotherCollectiveIsAConflict(string $method, array $payload): void
+    {
+        $client = static::createClient();
+        self::givenAStoredSite($client);
+
+        $client->jsonRequest($method, self::SITE_PATH, ['data' => $payload], self::AUTH);
+
+        self::assertConflict($client, 'collective does not match');
+        $site = self::storedSite(self::PAYLOAD['static_site_id']);
+        self::assertNotNull($site);
+        self::assertSame(StaticSiteStatus::Published, $site->status);
+        self::assertSame(self::PAYLOAD['build_id'], $site->buildId?->toRfc4122());
+        self::assertSame([[self::INSTANCE_ID, self::COLLECTIVE_ID]], self::storedCollectives());
+    }
+
+    /**
+     * An integer collective_id matches the decimal string the site was created with.
+     *
+     * @param string $method The HTTP method.
+     * @param array<string, string> $payload The request fields.
+     */
+    #[DataProvider('operations')]
+    public function testAnUpdateOrDeleteWithTheCollectiveIdAsAnIntegerMatches(string $method, array $payload): void
+    {
+        $client = static::createClient();
+        self::postSite($client, [...self::PAYLOAD, 'collective_id' => '42'], self::AUTH);
+        self::assertResponseStatusCodeSame(202);
+        self::connection()->executeStatement("UPDATE static_site SET status = 'published'");
+
+        $client->jsonRequest($method, self::SITE_PATH, ['data' => [...$payload, 'collective_id' => 42]], self::AUTH);
+
+        self::assertResponseStatusCodeSame(202);
     }
 
     /**

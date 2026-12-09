@@ -12,18 +12,21 @@ use Symfony\Component\Uid\Uuid;
 /**
  * A static site publish knows of, one entry per site.
  * The slug is unique across all sites.
+ * Every site belongs to one collective for its whole life.
  * updated_at is set on every write publish makes; publish-worker's SQL does not change it.
  */
 #[ORM\Entity]
 #[ORM\HasLifecycleCallbacks]
 #[ORM\Table(name: 'static_site')]
 #[ORM\UniqueConstraint(name: 'uniq_static_site_slug', columns: ['slug'])]
+#[ORM\Index(name: 'idx_static_site_collective', columns: ['nextcloud_instance_id', 'collective_id'])]
 final class StaticSite
 {
     /**
      * @param Uuid $id Identifies the site; chosen by the client, which calls it static_site_id.
      * @param string $slug The site's unique name, at most as long as StaticSiteRequestValidator's SAFE_ID allows.
      * @param StaticSiteStatus $status The site's state.
+     * @param Collective $collective The collective the site belongs to.
      * @param ?Uuid $buildId The most recently enqueued build, null before the first one.
      */
     public function __construct(
@@ -34,6 +37,10 @@ final class StaticSite
         public private(set) string $slug,
         #[ORM\Column(length: 16, enumType: StaticSiteStatus::class)]
         public private(set) StaticSiteStatus $status,
+        #[ORM\ManyToOne(targetEntity: Collective::class)]
+        #[ORM\JoinColumn(name: 'nextcloud_instance_id', referencedColumnName: 'nextcloud_instance_id', nullable: false)]
+        #[ORM\JoinColumn(name: 'collective_id', referencedColumnName: 'collective_id', nullable: false)]
+        public private(set) Collective $collective,
         #[ORM\Column(type: UuidType::NAME, nullable: true)]
         public private(set) ?Uuid $buildId = null,
     ) {

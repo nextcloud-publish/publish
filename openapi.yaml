@@ -224,7 +224,9 @@ paths:
       summary: Rebuild a static site from new content
       description: |
         Marks the site `pending` with the new `build_id` and queues its build; the published site
-        stays until the new one replaces it, under the same `slug`. One operation per site: while the last
+        stays until the new one replaces it, under the same `slug` and collective: a site never moves to
+        another collective, so `nextcloud_instance_id` and `collective_id` must be the ones it was created
+        with, or the answer is `409`. One operation per site: while the last
         one is pending the answer is `409`, unless it has been pending for longer than
         `PENDING_TIMEOUT_SECONDS`. The callback reports the outcome, as for a create.
       requestBody:
@@ -248,8 +250,9 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: |
-            The site's last operation is still pending, or the `build_id` does not sort after the
-            stored one. Nothing was changed or queued.
+            The `nextcloud_instance_id` and `collective_id` are not the site's, the site's last
+            operation is still pending, or the `build_id` does not sort after the stored one. Nothing
+            was changed or queued.
           content:
             application/json:
               schema:
@@ -263,7 +266,9 @@ paths:
       description: |
         Marks the site `pending` and queues its removal; the site keeps its stored `build_id`.
         publish-worker removes the published site, then the entry, then reports `deleted` to
-        `callback_status_url`. One operation per site, as for an update.
+        `callback_status_url`. Only the site's collective may remove it, so `nextcloud_instance_id` and
+        `collective_id` must be the ones it was created with, or the answer is `409`. One operation per
+        site, as for an update.
       requestBody:
         required: true
         content:
@@ -284,7 +289,9 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The site's last operation is still pending. Nothing was changed or queued.
+          description: |
+            The `nextcloud_instance_id` and `collective_id` are not the site's, or the site's last
+            operation is still pending. Nothing was changed or queued.
           content:
             application/json:
               schema:
@@ -385,7 +392,7 @@ components:
 
     StaticSiteRequest:
       type: object
-      required: [static_site_id, build_id, slug, title, content_download_url, callback_status_url]
+      required: [static_site_id, build_id, slug, nextcloud_instance_id, collective_id, title, content_download_url, callback_status_url]
       properties:
         static_site_id:
           type: string
@@ -407,6 +414,24 @@ components:
           description: |
             The directory the site is published under, and its URL path. Unique across all sites.
           examples: [some_collective]
+        nextcloud_instance_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: |
+            The `instanceid` the Nextcloud instance chose on its first setup. With `collective_id`
+            it identifies the collective the site belongs to.
+          examples: [ocabcdef1234]
+        collective_id:
+          oneOf:
+            - type: string
+              minLength: 1
+              maxLength: 255
+            - type: integer
+          description: |
+            The collective's id on its Nextcloud instance; only unique within that instance. Stored
+            as a string, so the integer `42` and the string `"42"` are the same collective.
+          examples: ['42']
         title:
           type: string
           pattern: '\S'
@@ -430,10 +455,14 @@ components:
 
     StaticSiteUpdateRequest:
       type: object
-      required: [build_id, title, content_download_url, callback_status_url]
+      required: [build_id, nextcloud_instance_id, collective_id, title, content_download_url, callback_status_url]
       properties:
         build_id:
           $ref: '#/components/schemas/StaticSiteRequest/properties/build_id'
+        nextcloud_instance_id:
+          $ref: '#/components/schemas/StaticSiteRequest/properties/nextcloud_instance_id'
+        collective_id:
+          $ref: '#/components/schemas/StaticSiteRequest/properties/collective_id'
         title:
           $ref: '#/components/schemas/StaticSiteRequest/properties/title'
         content_download_url:
@@ -445,8 +474,12 @@ components:
 
     StaticSiteDeleteRequest:
       type: object
-      required: [callback_status_url]
+      required: [nextcloud_instance_id, collective_id, callback_status_url]
       properties:
+        nextcloud_instance_id:
+          $ref: '#/components/schemas/StaticSiteRequest/properties/nextcloud_instance_id'
+        collective_id:
+          $ref: '#/components/schemas/StaticSiteRequest/properties/collective_id'
         callback_status_url:
           $ref: '#/components/schemas/StaticSiteRequest/properties/callback_status_url'
 
@@ -472,7 +505,7 @@ components:
           required: [error_message]
           properties:
             error_message:
-              enum: ['static site already exists', 'slug already taken', 'operation in progress', 'build_id not newer']
+              enum: ['static site already exists', 'slug already taken', 'operation in progress', 'build_id not newer', 'collective does not match']
 
     Problem:
       type: object

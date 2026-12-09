@@ -39,6 +39,8 @@ final class OpenApiTest extends WebTestCase
     private const PAYLOAD = [
         'static_site_id' => '0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
         'build_id' => '0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b',
+        'nextcloud_instance_id' => 'ocabcdef1234',
+        'collective_id' => '42-some-collective',
         'slug' => 'some_collective',
         'title' => 'Some Collective',
         'content_download_url' => 'https://cloud.example.org/collectives/publish/0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70',
@@ -258,7 +260,8 @@ final class OpenApiTest extends WebTestCase
             $titles['title: ' . $name] = ['title', $title];
         }
 
-        return StaticSiteControllerTest::provideUnsafeDirectoryNames() + StaticSiteControllerTest::provideInvalidUrls() + StaticSiteControllerTest::provideInvalidIds() + $titles;
+        return StaticSiteControllerTest::provideUnsafeDirectoryNames() + StaticSiteControllerTest::provideInvalidUrls() + StaticSiteControllerTest::provideInvalidIds()
+            + StaticSiteControllerTest::provideInvalidCollectiveIds() + $titles;
     }
 
     #[DataProvider('provideInvalidFields')]
@@ -274,11 +277,20 @@ final class OpenApiTest extends WebTestCase
      */
     public static function siteOperations(): array
     {
-        $callback = ['callback_status_url' => self::PAYLOAD['callback_status_url']];
+        $delete = [
+            'nextcloud_instance_id' => self::PAYLOAD['nextcloud_instance_id'],
+            'collective_id' => self::PAYLOAD['collective_id'],
+            'callback_status_url' => self::PAYLOAD['callback_status_url'],
+        ];
 
         return [
-            'update' => ['PATCH', [...$callback, 'build_id' => '0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5c', 'title' => 'Revised', 'content_download_url' => self::PAYLOAD['content_download_url']]],
-            'delete' => ['DELETE', $callback],
+            'update' => ['PATCH', [
+                ...$delete,
+                'build_id' => '0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5c',
+                'title' => 'Revised',
+                'content_download_url' => self::PAYLOAD['content_download_url'],
+            ]],
+            'delete' => ['DELETE', $delete],
         ];
     }
 

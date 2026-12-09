@@ -51,6 +51,7 @@ curl -sS -X POST localhost:8080/static-sites \
   -H 'Content-Type: application/json' \
   -d '{"data":{"static_site_id":"0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70",
        "build_id":"0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b","slug":"demo-site","title":"My Team Handbook",
+       "nextcloud_instance_id":"ocabcdef1234","collective_id":"1",
        "content_download_url":"http://collectives-api-mock:8082/content/sample-collective.tar.gz",
        "callback_status_url":"http://collectives-api-mock:8082/status/1234"}}'
 ```
@@ -87,20 +88,23 @@ Open `http://127.0.0.1:8081/demo-site/` in a browser to see the site.
 ## Update and delete
 
 Once the site is `published`, rebuild it, then delete it. Each update needs a new
-`build_id` (`uuidgen --time-v7`):
+`build_id` (`uuidgen --time-v7`); an update and a delete need the `nextcloud_instance_id` and
+`collective_id` of the create:
 
 ```bash
 curl -sS -X PATCH localhost:8080/static-sites/0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70 \
   -H 'Authorization: Bearer dev-api-token-0123456789' \
   -H 'Content-Type: application/json' \
   -d '{"data":{"build_id":"0199a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5c","title":"My Team Handbook",
+       "nextcloud_instance_id":"ocabcdef1234","collective_id":"1",
        "content_download_url":"http://collectives-api-mock:8082/content/sample-collective.tar.gz",
        "callback_status_url":"http://collectives-api-mock:8082/status/1234"}}'
 
 curl -sS -X DELETE localhost:8080/static-sites/0192f3c4-7b1e-7a3e-9f4c-2d5e8a1b6c70 \
   -H 'Authorization: Bearer dev-api-token-0123456789' \
   -H 'Content-Type: application/json' \
-  -d '{"data":{"callback_status_url":"http://collectives-api-mock:8082/status/1234"}}'
+  -d '{"data":{"nextcloud_instance_id":"ocabcdef1234","collective_id":"1",
+       "callback_status_url":"http://collectives-api-mock:8082/status/1234"}}'
 ```
 
 The update rebuilds the site under its slug; the delete removes it and reports `deleted`. A second
@@ -186,8 +190,8 @@ explains the log messages.
 
 ## Database
 
-publish uses Doctrine ORM on Postgres. Its one table, `static_site`, is mapped by
-`src/Entity/StaticSite.php`. The dev stack's `postgres` container (user `publish`, password
+publish uses Doctrine ORM on Postgres. Its tables, `static_site` and `collective`, are mapped by
+`src/Entity/StaticSite.php` and `src/Entity/Collective.php`. The dev stack's `postgres` container (user `publish`, password
 `secret`, database `publish`) serves both the `publish` container and the host: it is published on
 `127.0.0.1:5432`, where `.env` and `.env.test` point `bin/console`, PHPUnit and the pre-commit hook.
 They need the dev stack running.
