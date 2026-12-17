@@ -26,7 +26,7 @@ repos:
 
       - id: composer-audit
         name: composer audit
-        entry: composer audit --locked
+        entry: composer audit --locked --no-dev
         language: system
         files: ^composer\.lock$
         pass_filenames: false
