@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-18
+
 Before updating, set `ALLOWED_NEXTCLOUD_ORIGINS` in `.env` to the origin of every Nextcloud that
 sends builds, as `.env.example` describes. Without it, publish refuses every request.
 
@@ -209,7 +211,8 @@ compose file needs publish-worker 0.6.0, which reads `BUILDS_DIR` and `PAGES_DIR
   GHCR.
 - Pre-commit hooks that run the CI lint and test steps.
 
-[Unreleased]: https://github.com/nextcloud-publish/publish/compare/0.6.0...HEAD
+[Unreleased]: https://github.com/nextcloud-publish/publish/compare/0.7.0...HEAD
+[0.7.0]: https://github.com/nextcloud-publish/publish/releases/tag/0.7.0
 [0.6.0]: https://github.com/nextcloud-publish/publish/releases/tag/0.6.0
 [0.5.0]: https://github.com/nextcloud-publish/publish/releases/tag/0.5.0
 [0.4.0]: https://github.com/nextcloud-publish/publish/releases/tag/0.4.0
