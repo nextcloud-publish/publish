@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Entity\Collective;
 use App\Entity\StaticSite;
 use App\Entity\StaticSiteStatus;
 use App\Message\BuildJob;
@@ -54,6 +55,9 @@ final class StaticSiteController
     /** The error of the 409 for an update whose build_id does not sort after the stored one. */
     private const BUILD_NOT_NEWER = 'build_id not newer';
 
+    /** The error of the 409 for an update or delete naming another collective than the stored one. */
+    private const COLLECTIVE_MISMATCH = 'collective does not match';
+
     // --- routes -------------------------------------------------------------
 
     /**
@@ -100,7 +104,18 @@ final class StaticSiteController
             render_options: $fields['render_options'],
         );
 
-        $site = new StaticSite($siteId, $fields['slug'], StaticSiteStatus::Pending, Uuid::fromString($fields['build_id']));
+        $collective = $this->entityManager->find(Collective::class, [
+            'nextcloudInstanceId' => $fields['nextcloud_instance_id'],
+            'collectiveId' => $fields['collective_id'],
+        ]);
+        if ($collective === null) {
+            // The collective's first site stores it. A failed dispatch leaves it stored, holding no site;
+            // a parallel create of the same new collective fails at its primary key in enqueue() with 503.
+            $collective = new Collective($fields['nextcloud_instance_id'], $fields['collective_id']);
+            $this->entityManager->persist($collective);
+        }
+
+        $site = new StaticSite($siteId, $fields['slug'], StaticSiteStatus::Pending, $collective, Uuid::fromString($fields['build_id']));
         $this->entityManager->persist($site);
 
         return $this->enqueue($build, $site, $logContext);
@@ -108,8 +123,8 @@ final class StaticSiteController
 
     /**
      * Rebuilds a stored site from new content under its slug, answering 202 once the broker confirms it.
-     * Answers 404 for an unknown id, 409 while the site's last operation is pending or when the build_id is not newer
-     * than the stored one, and otherwise as create().
+     * Answers 404 for an unknown id, 409 when the collective is not the site's, while the site's last operation
+     * is pending, or when the build_id is not newer than the stored one, and otherwise as create().
      *
      * @param Request $request The PATCH /static-sites/{id} request.
      * @param string $id The site's static_site_id.
@@ -141,6 +156,13 @@ final class StaticSiteController
 
         $logContext['slug'] = $site->slug;
 
+        // A site never moves to another collective; both ids together identify it.
+        if ($site->collective->nextcloudInstanceId !== $fields['nextcloud_instance_id']
+            || $site->collective->collectiveId !== $fields['collective_id']) {
+            $this->logger->warning('Build request rejected', $logContext + ['reason' => self::COLLECTIVE_MISMATCH]);
+            return new JsonResponse(['data' => ['error_message' => self::COLLECTIVE_MISMATCH]], Response::HTTP_CONFLICT);
+        }
+
         // UUIDv7 sorts by creation time, so a build_id that is not greater is a stale or repeated request.
         if ($site->buildId !== null && Uuid::fromString($fields['build_id'])->compare($site->buildId) <= 0) {
             $this->logger->warning('Build request rejected', $logContext + ['reason' => self::BUILD_NOT_NEWER]);
@@ -171,8 +193,8 @@ final class StaticSiteController
 
     /**
      * Removes a stored site through publish-worker, which deletes the entry once the files are gone, answering 202
-     * once the broker confirms it. Answers 404 for an unknown id, 409 while the site's last operation is pending,
-     * and otherwise as create().
+     * once the broker confirms it. Answers 404 for an unknown id, 409 when the collective is not the site's or
+     * while the site's last operation is pending, and otherwise as create().
      *
      * @param Request $request The DELETE /static-sites/{id} request.
      * @param string $id The site's static_site_id.
@@ -203,6 +225,13 @@ final class StaticSiteController
         }
 
         $logContext['slug'] = $site->slug;
+
+        // As for an update: only the site's own collective may remove it.
+        if ($site->collective->nextcloudInstanceId !== $fields['nextcloud_instance_id']
+            || $site->collective->collectiveId !== $fields['collective_id']) {
+            $this->logger->warning('Build request rejected', $logContext + ['reason' => self::COLLECTIVE_MISMATCH]);
+            return new JsonResponse(['data' => ['error_message' => self::COLLECTIVE_MISMATCH]], Response::HTTP_CONFLICT);
+        }
 
         if ($site->isBusy(new \DateTimeImmutable(), $this->pendingTimeoutSeconds)) {
             $this->logger->warning('Build request rejected', $logContext + ['reason' => self::OPERATION_IN_PROGRESS]);
@@ -256,7 +285,7 @@ final class StaticSiteController
     /**
      * Commits the pending write, then dispatches $build, answering 202 once the broker confirms it.
      * Answers 503 when the commit or the dispatch fails.
-     * The callers check the id and the slug beforehand, so a unique constraint only fails for a parallel request, also with 503.
+     * The callers check the id and the slug beforehand, so a unique constraint or primary key only fails for a parallel request, also with 503.
      * After a failed dispatch the write is reverted, so a 503 leaves the entry as it was before the request:
      * a create removes $site, an update or delete undoes its startOperation().
      *
