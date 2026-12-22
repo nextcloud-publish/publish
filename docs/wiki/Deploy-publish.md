@@ -85,9 +85,14 @@ The API goes to `nginx-fpm-gateway` on `127.0.0.1:PUBLISH_PORT`, the published s
 nginx example; replace `publish.example.org`, the certificate paths and `/path/to/publish`:
 
 ```nginx
+# These directives belong to the http context, which includes the files in conf.d/ and sites-enabled/
+limit_req_zone $binary_remote_addr zone=publish_api:10m rate=2r/s;
+limit_conn_zone $binary_remote_addr zone=publish_sites:10m;
+
 server {
   listen 443 ssl http2;
   listen [::]:443 ssl http2;
+  # Use another domain than Nextcloud, so published pages cannot set cookies for Nextcloud
   server_name publish.example.org;
 
   ssl_certificate /etc/nginx/certificates/publish.example.org/fullchain.pem;
@@ -96,6 +101,9 @@ server {
   # Build requests are small JSON documents
   client_max_body_size 64k;
   keepalive_timeout 10;
+  server_tokens off;
+  limit_req_status 429;
+  limit_conn_status 429;
 
   proxy_set_header X-Forwarded-For    $proxy_add_x_forwarded_for;
   proxy_set_header Host               $host;
@@ -115,10 +123,26 @@ server {
 
   location /sites/ {
     alias /path/to/publish/sites/;
+    disable_symlinks on;
+    # With HTTP/2 every request counts as a connection, so a page with many images needs room
+    limit_conn publish_sites 50;
+    limit_except GET {
+      deny all;
+    }
+
+    # A location with its own add_header drops the server-level ones, so they are repeated here
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "same-origin" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src 'none'; worker-src 'none'" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+    add_header Cross-Origin-Opener-Policy "same-origin" always;
   }
 
   # Only the endpoints of publish; scans such as /wp-admin never reach the app
   location ~ ^(/health|/auth-verification|/static-sites(/[A-Za-z0-9-]+)?)$ {
+    limit_req zone=publish_api burst=20 nodelay;
     proxy_pass http://127.0.0.1:8080;
   }
 
@@ -127,6 +151,13 @@ server {
   }
 }
 ```
+
+Serve publish from a domain that is not the same site as Nextcloud: for Nextcloud at
+`cloud.example.com`, use `publish.example.org`, not `publish.example.com`. A script on a page of the
+same site can set cookies that the browser sends to Nextcloud.
+
+The limits count per client address, and the API's clients are Nextcloud servers: all collectives of
+one Nextcloud share them.
 
 nginx passes the `Authorization` header on unchanged; another proxy must do the same. A new route
 in publish needs a new entry in the endpoints `location`.
