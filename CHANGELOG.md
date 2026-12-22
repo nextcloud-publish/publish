@@ -29,6 +29,8 @@ sends builds, as `.env.example` describes. Without it, publish refuses every req
   frames and no workers, and `X-Frame-Options` is `DENY`: all sites share one origin, so `'self'`
   would let one collective frame another. It serves the sites only to `GET` and `HEAD`, follows no
   symlinks in `sites/` and hides the nginx version.
+- The sample nginx config limits the API to 2 requests per second, with bursts of 20, and the sites
+  to 50 connections, both per client address. Above a limit it answers `429`.
 
 ## [0.6.0] - 2026-11-26
 
