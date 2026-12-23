@@ -104,7 +104,7 @@ final class StaticSiteEnqueueTest extends TestCase
     }
 
     /**
-     * Returns an entity manager that finds no site and stores nothing.
+     * Returns an entity manager that finds no site, stores nothing and runs a transaction's callback without one.
      * The database part is covered through the kernel in StaticSiteControllerTest.
      *
      * @return EntityManagerInterface the stub
@@ -113,6 +113,7 @@ final class StaticSiteEnqueueTest extends TestCase
     {
         $entityManager = self::createStub(EntityManagerInterface::class);
         $entityManager->method('find')->willReturn(null);
+        $entityManager->method('wrapInTransaction')->willReturnCallback(static fn (callable $func): mixed => $func($entityManager));
 
         return $entityManager;
     }
@@ -227,7 +228,7 @@ final class StaticSiteEnqueueTest extends TestCase
 
     public function testReturns503WhenDispatchFails(): void
     {
-        // Messenger wraps broker failures (connection refused, unset AMQP_DSN) in TransportException.
+        // Messenger wraps a failed insert into the queue in TransportException.
         $bus = $this->createStub(MessageBusInterface::class);
         $bus->method('dispatch')
             ->willThrowException(new TransportException('connection refused'));

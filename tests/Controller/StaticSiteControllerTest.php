@@ -29,7 +29,7 @@ use Symfony\Component\Uid\Uuid;
 
 /**
  * Covers App\Controller\StaticSiteController through the kernel, including the security firewall and the database.
- * The test kernel swaps the AMQP transport for in-memory://, so sent messages can be inspected.
+ * The test kernel swaps the Postgres transport for in-memory://, so sent messages can be inspected.
  * The client reboots the kernel before each further request, so the transport and the log only hold the last request's entries.
  */
 final class StaticSiteControllerTest extends WebTestCase
@@ -425,7 +425,7 @@ final class StaticSiteControllerTest extends WebTestCase
     }
 
     /**
-     * The broker cannot fail in the test kernel, so the controller gets a bus that does, and the real entity manager.
+     * The queue cannot fail in the test kernel, so the controller gets a bus that does, and the real entity manager.
      * The insert must be rolled back: an entry left behind would answer the client's retry with a 409.
      */
     public function testAFailedDispatchLeavesNoRow(): void
@@ -447,6 +447,7 @@ final class StaticSiteControllerTest extends WebTestCase
         self::assertSame(503, $response->getStatusCode());
         // Through the connection: a failed transaction closes the entity manager.
         self::assertFalse($entityManager->getConnection()->fetchOne('SELECT 1 FROM static_site'));
+        self::assertFalse($entityManager->getConnection()->fetchOne('SELECT 1 FROM collective'));
     }
 
     public function testNoLogRecordCarriesARequestUrl(): void

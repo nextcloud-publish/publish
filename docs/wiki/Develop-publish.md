@@ -6,9 +6,9 @@ repos are mounted into their containers, so code changes need no rebuild.
 
 ```text
 nginx-fpm-gateway      nginx on :8080, passes http request to publish over FastCGI
-publish                PHP-FPM, the API; sends each build to RabbitMQ
-rabbitmq               queue q.builds; AMQP on :5672, management UI on :15672
-publish-worker x2      takes builds from q.builds, writes the sites to docker/dev/sites/
+publish                PHP-FPM, the API; stores the sites and queues their builds
+postgres               the sites and the build queue, on :5432
+publish-worker x2      takes builds from the queue, writes the sites to docker/dev/sites/
 collectives-api-mock   nginx: content archives and status callbacks on :8082, sites/ on :8081
 ```
 
@@ -134,8 +134,6 @@ To build from Collectives in a local Nextcloud instead of `collectives-api-mock`
 | --- | --- |
 | 8080 | the API, token `dev-api-token-0123456789` |
 | 5432 | Postgres, `publish` / `secret`, for `bin/console` and the tests on the host; `POSTGRES_PORT` in `docker/dev/.env` changes it |
-| 5672 | RabbitMQ AMQP, for a worker running on the host |
-| 15672 | RabbitMQ management UI, `publish` / `secret` |
 | 8081 | the published sites, from `docker/dev/sites/` |
 | 8082 | the Nextcloud mock: content archives under `/content/`, status callbacks under `/status/` |
 
@@ -152,7 +150,6 @@ The commands below leave out `-f docker/dev/compose.yaml`.
 | publish-worker code or config | after `docker compose restart publish-worker`; the worker is a long-running process |
 | `composer.json` in either repo | after `docker compose up --build --renew-anon-volumes`; `vendor/` lives in the image |
 | `docker/nginx/default.conf` | after `docker compose restart nginx-fpm-gateway` |
-| `docker/dev/rabbitmq/` | after `docker compose restart rabbitmq`; it reads the files when it starts |
 | a Dockerfile | after `docker compose up --build` |
 
 ## Logs and debugging
@@ -167,8 +164,8 @@ docker compose -f docker/dev/compose.yaml logs -f publish publish-worker
 grep '"static_site_id":"<static_site_id>"' var/log/publish.log
 grep -h '<build_id>' var/log/publish.log ../publish-worker/var/log/publish-worker.log
 
-# Jobs waiting in the queue
-docker compose -f docker/dev/compose.yaml exec rabbitmq rabbitmqctl list_queues name messages
+# Builds waiting or running
+docker compose -f docker/dev/compose.yaml exec postgres psql -U publish -c "SELECT id, created_at, available_at, delivered_at FROM messenger_messages"
 
 # A shell in a container, e.g. to run bin/console
 docker compose -f docker/dev/compose.yaml exec publish sh
@@ -184,14 +181,15 @@ docker compose -f docker/dev/compose.yaml exec publish-worker sh
 explains the log messages.
 
 - `APP_DEBUG` is on, so an error in publish answers with Symfony's error page and stack trace.
-- The management UI on port 15672 shows whether a job is waiting on `q.builds`, and the
-  `delays` exchange while a build waits for its retry.
+- In `messenger_messages`, `delivered_at` is set while a worker builds, and `available_at` lies in
+  the future while a build waits for its retry.
 - `docker/dev/sites/` holds the published sites, `docker/dev/builds/` a running build.
 
 ## Database
 
 publish uses Doctrine ORM on Postgres. Its tables, `static_site` and `collective`, are mapped by
-`src/Entity/StaticSite.php` and `src/Entity/Collective.php`. The dev stack's `postgres` container (user `publish`, password
+`src/Entity/StaticSite.php` and `src/Entity/Collective.php`; Messenger defines the columns of the
+queue, `messenger_messages`. The dev stack's `postgres` container (user `publish`, password
 `secret`, database `publish`) serves both the `publish` container and the host: it is published on
 `127.0.0.1:5432`, where `.env` and `.env.test` point `bin/console`, PHPUnit and the pre-commit hook.
 They need the dev stack running.
@@ -243,7 +241,8 @@ With PHP 8.5, `pdo_pgsql` and `composer install` on the host, and the dev stack 
 php bin/phpunit
 ```
 
-The tests use an in-memory transport and need no broker. `tests/OpenApiTest.php` checks every
+The tests use an in-memory transport, except `tests/Controller/BuildQueueTest.php`, which covers
+the Postgres queue. `tests/OpenApiTest.php` checks every
 answer against `openapi.yaml`. They do need a database: `publish_test` (Doctrine appends `_test`
 in the test env) on the dev stack's Postgres. Create it once, and migrate it after every new
 migration:
@@ -281,7 +280,7 @@ docker compose -f docker/dev/compose.yaml exec publish vendor/bin/php-cs-fixer f
 ## pre-commit
 
 [pre-commit](https://pre-commit.com/) runs the CI lint steps, the style check, PHPStan and the
-tests before each commit. It needs PHP 8.5, `ext-amqp`, `ext-pdo_pgsql` and `composer install` on the host,
+tests before each commit. It needs PHP 8.5, `ext-pdo_pgsql` and `composer install` on the host,
 and the dev stack running for the tests' database. Install the hook once:
 
 ```bash
@@ -312,7 +311,7 @@ A release is a tag `X.Y.Z` on `main`. CI builds only tags of this form:
    ```
 
 CI pushes the image with the tags listed in
-[Deploy publish](https://github.com/nextcloud-publish/publish/wiki/Deploy-publish#7-update), then
+[Deploy publish](https://github.com/nextcloud-publish/publish/wiki/Deploy-publish#6-update), then
 creates the GitHub release from the version's CHANGELOG section, with the `docker pull` command
 after its first paragraph. A paragraph before the first `###` heading becomes the summary at the
 top of the release, and a second one, e.g. what to change before updating, follows the pull
