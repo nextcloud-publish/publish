@@ -148,26 +148,6 @@ final class StaticSiteTest extends KernelTestCase
         self::assertSame($buildId, $site->buildId);
     }
 
-    public function testUndoOperationPutsBackWhatStartOperationReplaced(): void
-    {
-        $buildId = Uuid::v7();
-        $site = new StaticSite(Uuid::v7(), 'some_collective', StaticSiteStatus::Published, $this->collective, $buildId);
-
-        $site->startOperation(Uuid::v7());
-        $site->undoOperation();
-
-        self::assertSame(StaticSiteStatus::Published, $site->status);
-        self::assertSame($buildId, $site->buildId);
-    }
-
-    public function testUndoOperationWithoutAnOperationIsALogicError(): void
-    {
-        $site = new StaticSite(Uuid::v7(), 'some_collective', StaticSiteStatus::Published, $this->collective);
-
-        $this->expectException(\LogicException::class);
-        $site->undoOperation();
-    }
-
     public function testOnlyARecentlyWrittenPendingSiteIsBusy(): void
     {
         $now = new \DateTimeImmutable();

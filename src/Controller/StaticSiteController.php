@@ -23,10 +23,10 @@ use Symfony\Component\Uid\Uuid;
 /**
  * Creates, updates and deletes static sites: validates the request, writes the StaticSite and enqueues a BuildJob for publish-worker.
  * Also answers whether a slug is free, so the client can offer one for a create.
- * The entry is committed before the job is dispatched, so publish-worker never looks for an entry that is not there yet.
- * A failed dispatch undoes the write. The security firewall authenticates every request before this controller is resolved.
+ * The entry and the job are committed in one transaction, so publish-worker never takes a job whose entry is not there yet.
+ * The security firewall authenticates every request before this controller is resolved.
  *
- * @param MessageBusInterface $messageBus The bus that publishes the BuildJob to the `builds` transport.
+ * @param MessageBusInterface $messageBus The bus that sends the BuildJob to the `builds` transport.
  * @param LoggerInterface $logger The app logger.
  * @param EntityManagerInterface $entityManager Stores the StaticSite.
  * @param int $pendingTimeoutSeconds How long a site may stay `pending` before a new operation may replace its current one.
@@ -61,7 +61,7 @@ final class StaticSiteController
     // --- routes -------------------------------------------------------------
 
     /**
-     * Creates a static site and enqueues its first build, answering 202 once the broker confirms it.
+     * Creates a static site and enqueues its first build, answering 202 once both are committed.
      * Answers 401 for a missing or wrong token, 400 for an invalid payload, 409 when the id or the slug is
      * already stored, and 503 when the build could not be enqueued. Only a 202 leaves an entry behind.
      *
@@ -109,8 +109,7 @@ final class StaticSiteController
             'collectiveId' => $fields['collective_id'],
         ]);
         if ($collective === null) {
-            // The collective's first site stores it. A failed dispatch leaves it stored, holding no site;
-            // a parallel create of the same new collective fails at its primary key in enqueue() with 503.
+            // The collective's first site stores it; a parallel create of the same new collective fails at its primary key in enqueue() with 503.
             $collective = new Collective($fields['nextcloud_instance_id'], $fields['collective_id']);
             $this->entityManager->persist($collective);
         }
@@ -118,11 +117,11 @@ final class StaticSiteController
         $site = new StaticSite($siteId, $fields['slug'], StaticSiteStatus::Pending, $collective, Uuid::fromString($fields['build_id']));
         $this->entityManager->persist($site);
 
-        return $this->enqueue($build, $site, $logContext);
+        return $this->enqueue($build, $logContext);
     }
 
     /**
-     * Rebuilds a stored site from new content under its slug, answering 202 once the broker confirms it.
+     * Rebuilds a stored site from new content under its slug, answering 202 once the build is enqueued.
      * Answers 404 for an unknown id, 409 when the collective is not the site's, while the site's last operation
      * is pending, or when the build_id is not newer than the stored one, and otherwise as create().
      *
@@ -188,12 +187,12 @@ final class StaticSiteController
 
         $site->startOperation(Uuid::fromString($fields['build_id']));
 
-        return $this->enqueue($build, $site, $logContext);
+        return $this->enqueue($build, $logContext);
     }
 
     /**
      * Removes a stored site through publish-worker, which deletes the entry once the files are gone, answering 202
-     * once the broker confirms it. Answers 404 for an unknown id, 409 when the collective is not the site's or
+     * once the removal is enqueued. Answers 404 for an unknown id, 409 when the collective is not the site's or
      * while the site's last operation is pending, and otherwise as create().
      *
      * @param Request $request The DELETE /static-sites/{id} request.
@@ -249,7 +248,7 @@ final class StaticSiteController
 
         $site->startOperation();
 
-        return $this->enqueue($build, $site, $logContext);
+        return $this->enqueue($build, $logContext);
     }
 
     /**
@@ -283,42 +282,22 @@ final class StaticSiteController
     // --- enqueueing --------------------------------------------------------
 
     /**
-     * Commits the pending write, then dispatches $build, answering 202 once the broker confirms it.
-     * Answers 503 when the commit or the dispatch fails.
+     * Commits the pending write and $build's queue entry in one transaction, answering 202.
+     * Answers 503 when either fails, which leaves the database as it was before the request.
      * The callers check the id and the slug beforehand, so a unique constraint or primary key only fails for a parallel request, also with 503.
-     * After a failed dispatch the write is reverted, so a 503 leaves the entry as it was before the request:
-     * a create removes $site, an update or delete undoes its startOperation().
      *
      * @param BuildJob $build The job to dispatch.
-     * @param StaticSite $site The managed site $build was written to.
      * @param array<string, string> $logContext The ids of the request.
      * @return Response an empty 202, or the error
      */
-    private function enqueue(BuildJob $build, StaticSite $site, array $logContext): Response
+    private function enqueue(BuildJob $build, array $logContext): Response
     {
         try {
-            $this->entityManager->flush();
-        } catch (\Throwable $e) {
-            $this->logger->error('Could not enqueue build', $logContext + ['exception' => $e]);
-            return new JsonResponse(['data' => ['error_message' => 'could not enqueue build']], Response::HTTP_SERVICE_UNAVAILABLE);
-        }
-
-        try {
-            // Blocks until the broker confirms the publish (confirm_timeout in config/packages/messenger.yaml).
-            $this->messageBus->dispatch($build);
-        } catch (\Throwable $e) {
-            // Broader than Messenger's TransportException on purpose: an unset AMQP_DSN or a
-            // serialization failure must not produce a 202 either.
-            try {
-                match ($build->operation) {
-                    BuildOperation::Create => $this->entityManager->remove($site),
-                    BuildOperation::Update, BuildOperation::Delete => $site->undoOperation(),
-                };
+            $this->entityManager->wrapInTransaction(function () use ($build): void {
                 $this->entityManager->flush();
-            } catch (\Throwable $undoError) {
-                $this->logger->error('Could not undo the static_site entry', $logContext + ['exception' => $undoError]);
-            }
-
+                $this->messageBus->dispatch($build);
+            });
+        } catch (\Throwable $e) {
             $this->logger->error('Could not enqueue build', $logContext + ['exception' => $e]);
             return new JsonResponse(['data' => ['error_message' => 'could not enqueue build']], Response::HTTP_SERVICE_UNAVAILABLE);
         }

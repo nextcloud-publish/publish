@@ -16,7 +16,7 @@ permissions:
 
 env:
   PHP_VERSION: '8.5'
-  PHP_EXTENSIONS: ctype, iconv, amqp, xml, mbstring, pdo_pgsql
+  PHP_EXTENSIONS: ctype, iconv, xml, mbstring, pdo_pgsql
   REDOCLY_CLI: '@redocly/cli@2.72.1'
   REDOCLY_TELEMETRY: 'off'
 

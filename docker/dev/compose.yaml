@@ -40,16 +40,12 @@ services:
       TZ: "${TZ:-Europe/Berlin}"
       APP_ENV: dev
       APP_DEBUG: "1"
-      AMQP_DSN: "amqp://publish:secret@rabbitmq:5672/%2f"
-      AMQP_HEARTBEAT: "10"
       PUBLISH_API_TOKEN: "dev-api-token-0123456789"
       DATABASE_URL: "postgresql://publish:secret@postgres:5432/publish?serverVersion=${POSTGRES_VERSION:-18}&charset=utf8"
     volumes:
       - ../..:/publish
       - /publish/vendor
     depends_on:
-      rabbitmq:
-        condition: service_healthy
       postgres:
         condition: service_healthy
 
@@ -74,25 +70,7 @@ services:
       timeout: 5s
       retries: 20
 
-  rabbitmq:
-    image: rabbitmq:4-management
-    hostname: rabbitmq
-    environment:
-      TZ: "${TZ:-Europe/Berlin}"
-    volumes:
-      - rabbitmq-data:/var/lib/rabbitmq
-      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/20-custom.conf:ro
-      - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
-    ports:
-      - "127.0.0.1:5672:5672"     # AMQP
-      - "127.0.0.1:15672:15672"   # management UI
-    healthcheck:
-      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running && rabbitmqctl list_exchanges --quiet --no-table-headers name | grep -qx delays"]
-      interval: 5s
-      timeout: 10s
-      retries: 20
-
-  # Consumes q.builds, renders the site into sites/, reports via callback_status_url.
+  # Consumes the builds queue, renders the site into sites/, reports via callback_status_url.
   publish-worker:
     build:
       context: ../../../publish-worker
@@ -106,16 +84,13 @@ services:
       TZ: "${TZ:-Europe/Berlin}"
       APP_ENV: dev
       APP_DEBUG: "1"
-      AMQP_DSN: "amqp://publish:secret@rabbitmq:5672/%2f"
-      # Must match `heartbeat` in ./rabbitmq/rabbitmq.conf.
-      AMQP_HEARTBEAT: "10"
       # Where collectives-api-mock serves ./sites (:8081); publish_url is built from it.
       PUBLISH_BASE_URL: "http://127.0.0.1:8081"
       # Outside the checkout mounted at /publish-worker: mounted inside it, Docker would create
       # var/ there as root on a fresh clone.
       BUILDS_DIR: /builds
       SITES_DIR: /sites
-      # The same database as publish: the worker sets static_site.status after a build.
+      # The same database as publish: the worker takes the builds from messenger_messages and sets static_site.status.
       DATABASE_URL: "postgresql://publish:secret@postgres:5432/publish?serverVersion=${POSTGRES_VERSION:-18}&charset=utf8"
     volumes:
       - ../../../publish-worker:/publish-worker
@@ -125,8 +100,6 @@ services:
       - ./builds:/builds
       - ./sites:/sites
     depends_on:
-      rabbitmq:
-        condition: service_healthy
       postgres:
         condition: service_healthy
     # Mandatory: the image CMD passes --time-limit=3600, so the worker exits hourly.
@@ -151,7 +124,6 @@ services:
       - ./sites:/srv/sites:ro
 
 volumes:
-  rabbitmq-data:
   postgres-data:
 
 networks:

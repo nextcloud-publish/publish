@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** builds are queued in Postgres instead of RabbitMQ, in the new table
+  `messenger_messages`. Needs publish-worker 0.8.0.
+- A site and its build are stored in one transaction, so a `503` leaves neither behind.
+
+### Removed
+
+- **Breaking:** the `rabbitmq` service and its config, `RABBITMQ_PASSWORD`, `AMQP_DSN`,
+  `AMQP_HEARTBEAT` and `ext-amqp`.
+
 ## [0.7.0] - 2026-12-18
 
 Before updating, set `ALLOWED_NEXTCLOUD_ORIGINS` in `.env` to the origin of every Nextcloud that

@@ -36,7 +36,7 @@ paths:
       security: []
       responses:
         '200':
-          description: The app is up. It does not check the broker.
+          description: The app is up. It does not check the database.
           content:
             application/json:
               schema:
@@ -51,7 +51,7 @@ paths:
       security: []
       responses:
         '200':
-          description: The app is up. It does not check the broker.
+          description: The app is up. It does not check the database.
 
   /auth-verification:
     get:
@@ -64,7 +64,7 @@ paths:
         it needs the token.
       responses:
         '200':
-          description: The app is up and accepted the token. It does not check the broker.
+          description: The app is up and accepted the token. It does not check the database.
           content:
             application/json:
               schema:
@@ -78,7 +78,7 @@ paths:
       operationId: createStaticSite
       summary: Create a static site and queue its first build
       description: |
-        Stores the site and answers `202` only after the broker confirms the build. Only creates:
+        Stores the site and queues its build in one step, then answers `202`. Only creates:
         an id or a slug that is already stored is a `409`, and nothing is stored or queued.
         The fields travel under `data`; other fields, inside or outside it, are ignored.
       requestBody:
@@ -336,8 +336,7 @@ components:
 
     NotEnqueued:
       description: |
-        The database or the broker failed, or the broker did not confirm the message. The site is
-        left as it was before the request, and nothing was queued.
+        The database failed. The site is left as it was before the request, and nothing was queued.
       content:
         application/json:
           schema:

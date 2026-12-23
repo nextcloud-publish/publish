@@ -12,7 +12,7 @@ Both services write the same lines to a file and to stderr:
 | publish | `logs/publish/publish.log` | `docker compose logs publish` |
 | publish-worker | `logs/publish-worker/publish-worker.log`, shared by the replicas | `docker compose logs publish-worker` |
 
-The files are not rotated; rotate them on the host. `nginx-fpm-gateway` and `rabbitmq` log to stderr only.
+The files are not rotated; rotate them on the host. `nginx-fpm-gateway` and `postgres` log to stderr only.
 
 ```text
 [2026-10-31T14:03:12.481920+00:00] app.INFO: Build enqueued {"build_id":"0199c3e2-…","static_site_id":"site-42","slug":"handbook"} {"hostname":"3f9a1c2b7d4e","uid":"a1b2c3d"}
@@ -42,6 +42,15 @@ grep -h '<build_id>' logs/publish/publish.log logs/publish-worker/publish-worker
 A successful build ends with `Published site` and `Reported build status`. A failed one retries once
 (`attempt` `2`), then ends with `Build failed`. `Build started` without either end means the worker
 was stopped during the build.
+
+## See the queue
+
+Every row is a build that waits or runs; `delivered_at` is set while a worker builds it, and
+`available_at` lies in the future while it waits for its retry. All times are UTC:
+
+```bash
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d publish -c "SELECT id, created_at, available_at, delivered_at FROM messenger_messages ORDER BY id"'
+```
 
 ## Log messages
 
@@ -100,7 +109,7 @@ a Sentry or GlitchTip project. Without them, nothing is sent.
 | Nextcloud gets `400 … origin not allowed` | publish: `Build request rejected` with the `reason` | Add Nextcloud's origin, as in its URLs, e.g. `https://cloud.example.org` or `http://192.168.0.123:8080`, to `ALLOWED_NEXTCLOUD_ORIGINS` |
 | Nextcloud gets `500` on every build | publish: `Environment variable not found: "ALLOWED_NEXTCLOUD_ORIGINS"`, `ALLOWED_NEXTCLOUD_ORIGINS is empty` or `… entry is not an origin: …` | Set `ALLOWED_NEXTCLOUD_ORIGINS` to origins only: scheme, host, optional port, no path |
 | Nextcloud gets `502` after an update | none; nginx in `nginx-fpm-gateway` still has the old address of `publish` | `docker compose restart nginx-fpm-gateway` |
-| Nextcloud gets `503` | publish: `Could not enqueue build`; the exception names the cause | Check `docker compose ps`; for a refused login, hash `RABBITMQ_PASSWORD` into `rabbitmq/definitions.json` again |
+| Nextcloud gets `503` | publish: `Could not enqueue build`; the exception names the cause | Check `docker compose ps`; for a refused login, `POSTGRES_PASSWORD` must be the one the database volume was created with |
 | A site is not published | publish-worker: `Build failed`; the exception names the cause | e.g. Nextcloud refused the download |
 | Nextcloud never hears back | publish-worker: `Could not report failed build` | publish-worker must reach the `callback_status_url` Nextcloud sends |
 | Visitors get `403` on `/sites/` | the host proxy's error log | The proxy's user must be able to read `sites/` and every folder above it |

@@ -235,8 +235,8 @@ final class OpenApiTest extends WebTestCase
         $this->assertAnswerMatchesSpec($response, 'post', '/static-sites');
     }
 
-    /** The broker cannot fail in the test kernel, so the controller gets a bus that does. */
-    public function testTheBrokerFailureMatchesTheSpec(): void
+    /** The queue cannot fail in the test kernel, so the controller gets a bus that does. */
+    public function testAFailedDispatchMatchesTheSpec(): void
     {
         $bus = $this->createStub(MessageBusInterface::class);
         $bus->method('dispatch')->willThrowException(new TransportException('connection refused'));

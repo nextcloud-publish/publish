@@ -9,8 +9,9 @@ flowchart LR
     visitors[visitors] -- "GET /sites/" --> proxy
     proxy -- "/" --> gateway["nginx-fpm-gateway (nginx)"]
     gateway --> publish["publish (PHP-FPM)"]
-    publish --> rabbitmq[RabbitMQ]
-    rabbitmq --> worker["publish-worker × n"]
+    publish -- "sites, builds" --> postgres[(Postgres)]
+    postgres -- builds --> worker["publish-worker × n"]
+    worker -- status --> postgres
     worker -- "content download, status callback" --> nextcloud
     worker -- writes --> sites[("sites/")]
     proxy -- "/sites/" --> sites
@@ -20,8 +21,8 @@ flowchart LR
 | --- | --- | --- |
 | host proxy | nginx or any proxy on the host | Terminates TLS. Forwards `/` to `nginx-fpm-gateway`, serves the published sites at `/sites/` |
 | `nginx-fpm-gateway` | nginx container | Passes every request to PHP-FPM in `publish` over FastCGI |
-| `publish` | PHP-FPM container | Checks the bearer token and the request, puts a `BuildJob` on `q.builds`, answers `202` |
-| RabbitMQ | `rabbitmq:4` container | Holds `q.builds`, and the `delays` exchange for the worker's retry |
+| `publish` | PHP-FPM container | Checks the bearer token and the request, stores the site and queues a `BuildJob`, answers `202` |
+| `postgres` | `postgres:18-alpine` container | Holds the sites, the collectives and the build queue |
 | `publish-worker` | PHP CLI containers, `PUBLISH_WORKER_REPLICAS` of them, default 2 | Takes one job at a time: downloads, renders, swaps the site into `sites/`, calls back |
 
 ## Authentication
@@ -78,8 +79,8 @@ site took the slug in between.
 
 Collectives generates both ids, `static_site_id` and the `build_id` of every create and update, as UUIDv7.
 `StaticSiteController` stores the site in `static_site` as `pending` with the request's
-`build_id`, commits, then dispatches the build. A failed dispatch undoes the write: a create leaves
-no entry, an update or delete leaves the entry as it was.
+`build_id` and queues the build in the same transaction. If either fails, neither is stored: a
+create leaves no entry, an update or delete leaves the entry as it was.
 
 Every site belongs to one collective. `collective_id` is only unique within one Nextcloud
 instance, so `nextcloud_instance_id` and `collective_id` together identify it, as the primary key
@@ -100,8 +101,8 @@ A `202` has no body. Every `400`, `404`, `409` and `503` from these endpoints ha
 
 `StaticSiteController` dispatches an `App\Message\BuildJob` through
 [Symfony Messenger](https://symfony.com/doc/current/messenger.html).
-`config/packages/messenger.yaml` routes it to the `builds` transport, which publishes it to the
-default exchange with `q.builds` as the routing key. publish has no handler for it.
+`config/packages/messenger.yaml` routes it to the `builds` transport, which inserts it into the
+table `messenger_messages`. publish has no handler for it.
 
 The body is JSON from Messenger's `symfony_serializer`; the class's property names are the keys:
 
@@ -122,11 +123,18 @@ publish-worker decodes the body into its own `App\Message\BuildJob`, found by th
 classes have the same namespace, name and properties, and `operation` is required, so they change
 together; a message that does not decode is dropped without a callback.
 
-## RabbitMQ
+## The queue
 
-The broker creates the `publish` user, `q.builds` and the `delays` exchange from
-`definitions.json` when it starts. Neither service declares anything (`auto_setup: false`).
-publish answers `202` only after the broker confirms the message.
+The queue is the table `messenger_messages` in publish's database, used through Messenger's
+[Doctrine transport](https://symfony.com/doc/current/messenger.html#doctrine-transport). A
+migration in publish creates it; neither service creates it at runtime (`auto_setup: false`).
+
+- A worker takes the oldest due message with `FOR UPDATE SKIP LOCKED` and sets its `delivered_at`,
+  so no two workers take the same one. It deletes the message when the build is done.
+- While it builds, the worker renews `delivered_at` (`--keepalive`). A message whose `delivered_at`
+  is older than 120s (`redeliver_timeout`) belongs to a worker that died, and the next worker takes
+  it. The lost build counts as an attempt.
+- A retry is a new message with a later `available_at`.
 
 ## The build
 
@@ -140,7 +148,7 @@ A delete builds nothing: publish-worker removes `sites/<slug>/`, then the entry,
 | Outcome | What happens |
 | --- | --- |
 | Success | create and update: the site goes live, `static_site.status` becomes `published`, and `published` with the `publish_url` is reported. Delete: the site and its entry are gone, and `deleted` is reported |
-| Transient failure | retried once after 15s through the `delays` exchange, then handled as a permanent failure |
+| Transient failure | retried once after 15s, then handled as a permanent failure |
 | Permanent failure | `failed` is reported. A create first removes its site and its entry; an update or delete keeps what is published and marks the entry `failed` |
 
 The callback body is `{"status": "published", "data": {"publish_url": ...}}`,

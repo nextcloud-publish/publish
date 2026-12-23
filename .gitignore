@@ -18,7 +18,6 @@
 
 ###> docker production sample ###
 /docker/.env
-/docker/rabbitmq/definitions.json
 /docker/sites/
 /docker/logs/
 ###< docker production sample ###
