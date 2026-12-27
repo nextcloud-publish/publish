@@ -13,7 +13,7 @@ reports the result back to Nextcloud.
   as JSON in publish and consumes it in publish-worker.
 - [Monolog](https://symfony.com/doc/current/logging.html) writes the logs; errors go to Sentry or
   GlitchTip when a DSN is set.
-- RabbitMQ 4 as the broker. Its user, queue and exchanges come from `definitions.json`.
+- Postgres 18 holds the sites and the build queue.
 - [ssg-library](https://github.com/nextcloud-publish/ssg-library) renders the site in publish-worker.
 - Docker Compose runs everything; the images are in GHCR.
 
@@ -42,8 +42,8 @@ src/
   Security/ApiTokenHandler.php  compares the token, yields the API identity
   Security/RejectedTokenLogger.php  logs a rejected token with the client IP
   Validation/StaticSiteRequestValidator.php  checks the request bodies of the static-site endpoints and parses ALLOWED_NEXTCLOUD_ORIGINS
-  Message/BuildJob.php        the message shape for q.builds
-tests/Controller/             HealthControllerTest, StaticSiteControllerTest, StaticSiteEnqueueTest
+  Message/BuildJob.php        the message shape for the builds queue
+tests/Controller/             HealthControllerTest, StaticSiteControllerTest, StaticSiteEnqueueTest, BuildQueueTest
 tests/Security/               ApiTokenHandlerTest, AllowedNextcloudOriginsConfigTest
 tests/Validation/             StaticSiteRequestValidatorTest
 tests/OpenApiTest.php         checks the app's answers against openapi.yaml
@@ -56,19 +56,17 @@ docs/wiki/                    the wiki pages, pushed to the GitHub wiki from mai
 docker/
   README.md                   the files in docker/, with links to the wiki
   Dockerfile                  the image CI pushes: PHP-FPM with the app, no dev dependencies
-  compose.yaml                production sample: nginx-fpm-gateway + publish + RabbitMQ + publish-worker
+  compose.yaml                production sample: nginx-fpm-gateway + publish + Postgres + publish-worker
   .env.example                the sample's settings
   nginx/default.conf          passes every request to PHP-FPM; prod and dev
   php/php-fpm.conf            replaces the image's FPM config; prod and dev
   php/php.ini                 time zone and OPcache; prod and dev
-  rabbitmq/                   production broker config and definitions
   dev/Dockerfile              alpine + php85-fpm + dev dependencies, no source
   dev/README.md               the files in dev/, with links to the wiki
-  dev/compose.yaml            dev stack: nginx-fpm-gateway + publish + RabbitMQ + publish-worker + mock;
+  dev/compose.yaml            dev stack: nginx-fpm-gateway + publish + Postgres + publish-worker + mock;
                               joins the external network collectives-dev
   dev/.env.example            host ids and TZ for the dev stack; copy to dev/.env
   dev/collectives-api-mock/   nginx: content archives and status callbacks on :8082, sites/ on :8081
   dev/sites/                  bind mount the worker publishes into (gitignored)
   dev/builds/                 bind mount for the worker's build scratch (gitignored)
-  dev/rabbitmq/               definitions.json (topology) + rabbitmq.conf
 ```

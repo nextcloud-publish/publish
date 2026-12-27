@@ -3,7 +3,7 @@
 </p>
 
 A Symfony 8.1 REST API service building static websites for Nextcloud Collectives.
-It receives build requests and puts them on RabbitMQ for `publish-worker` to pick up.
+It receives build requests and queues them in Postgres for `publish-worker` to pick up.
 
 ## Documentation
 

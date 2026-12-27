@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Message;
 
 /**
- * Carries one build request onto the `q.builds` queue, where publish-worker consumes it.
+ * Carries one build request onto the `builds` queue, where publish-worker consumes it.
  * StaticSiteController dispatches it and config/packages/messenger.yaml routes it to the `builds` transport.
  * Property names are snake_case because Messenger's symfony_serializer uses them verbatim as JSON keys, and publish-worker's BuildJob decodes by the same names.
  * The class has no getters because ObjectNormalizer would turn each getter into an extra JSON key.

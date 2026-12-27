@@ -1,27 +1,26 @@
-Runs publish, RabbitMQ and publish-worker with Docker Compose on one host, behind a reverse proxy on
+Runs publish, Postgres and publish-worker with Docker Compose on one host, behind a reverse proxy on
 that host that terminates TLS.
 
 ## 0. Check the requirements
 
 - Docker with [Compose v2](https://docs.docker.com/compose/install/).
 - A reverse proxy on the host, such as nginx, with a TLS certificate for one host name. It serves
-  the API at `/` and the published sites at `/sites/`; step 4 has an
-  [nginx example](#4-configure-the-host-proxy).
+  the API at `/` and the published sites at `/sites/`; step 3 has an
+  [nginx example](#3-configure-the-host-proxy).
 - Optional: a GlitchTip or Sentry project per service, and outbound access to it.
 
 ## 1. Get the files
 
-The images come from GHCR. The host needs five files from the repo's `docker/` folder:
+The images come from GHCR. The host needs three files from the repo's `docker/` folder:
 
 ```bash
-mkdir -p publish/nginx publish/rabbitmq && cd publish
+mkdir -p publish/nginx && cd publish
 ```
 
 ```bash
 base=https://raw.githubusercontent.com/nextcloud-publish/publish/main/docker
 wget $base/compose.yaml $base/.env.example
 wget -P nginx $base/nginx/default.conf
-wget -P rabbitmq $base/rabbitmq/rabbitmq.conf $base/rabbitmq/definitions.example.json
 ```
 
 All later commands run in this folder.
@@ -42,44 +41,10 @@ sudo chown -R 10001:10001 sites logs
 cp .env.example .env
 ```
 
-Set the five required values at the top. The comments in the file say how to generate them;
+Set the four required values at the top. The comments in the file say how to generate them;
 the optional values below them have their defaults.
 
-## 3. Add the RabbitMQ user
-
-RabbitMQ creates its user, queue and exchange from `rabbitmq/definitions.json` at every start.
-The file holds a hash of `RABBITMQ_PASSWORD`, not the password. Create it from the sample:
-
-```bash
-cp rabbitmq/definitions.example.json rabbitmq/definitions.json
-```
-
-Hash `RABBITMQ_PASSWORD` from `.env`:
-
-```bash
-docker run --rm rabbitmq:4 rabbitmqctl -q hash_password <RABBITMQ_PASSWORD>
-```
-
-Replace `<PASSWORD_HASH>` in `rabbitmq/definitions.json` with the output:
-
-```json
-"users": [
-  {
-    "name": "publish",
-    "password_hash": "<PASSWORD_HASH>",
-    "hashing_algorithm": "rabbit_password_hashing_sha256",
-    "tags": []
-  }
-]
-```
-
-`hash_password` uses RabbitMQ's default, SHA-256, and `hashing_algorithm` must stay
-`rabbit_password_hashing_sha256` to match. With another algorithm RabbitMQ starts, but rejects
-the password.
-
-The hash is salted, so every run prints a different one; each works.
-
-## 4. Configure the host proxy
+## 3. Configure the host proxy
 
 The API goes to `nginx-fpm-gateway` on `127.0.0.1:PUBLISH_PORT`, the published sites are files in `sites/`.
 nginx example; replace `publish.example.org`, the certificate paths and `/path/to/publish`:
@@ -134,19 +99,19 @@ in publish needs a new entry in the endpoints `location`.
 The proxy's user must be able to read `sites/`. publish-worker writes it with `0755` for
 directories and `0644` for files.
 
-## 5. Start the stack
+## 4. Start the stack
 
 ```bash
 docker compose up -d
 ```
 
-All services should be `running`, `nginx-fpm-gateway`, `rabbitmq` and `postgres` also `healthy`:
+All services should be `running`, `nginx-fpm-gateway` and `postgres` also `healthy`:
 
 ```bash
 docker compose ps
 ```
 
-## 6. Connect Nextcloud
+## 5. Connect Nextcloud
 
 In Nextcloud, admin settings → Collectives → "Publish feature":
 
@@ -159,7 +124,7 @@ In Nextcloud, admin settings → Collectives → "Publish feature":
 `401` means the token differs from `PUBLISH_API_TOKEN`, and publish logs `Rejected API token`.
 
 
-## 7. Update
+## 6. Update
 
 Read the [CHANGELOG](https://github.com/nextcloud-publish/publish/blob/main/CHANGELOG.md) of
 the new release first; it lists the steps a release needs by hand, such as a new value in `.env`.
@@ -176,8 +141,8 @@ docker compose up -d
 publish` shows them. A failed migration stops the container, and `docker compose ps` shows it
 restarting.
 
-`publish-worker` uses the same database with the same user: after each build it sets the site's
-`static_site.status`. It owns no schema, so update publish first, then the worker.
+`publish-worker` uses the same database with the same user: it takes the builds from the queue and
+sets the site's `static_site.status` after each. It owns no schema, so update publish first, then the worker.
 
 nginx in `nginx-fpm-gateway` resolves `publish` only when it starts. When `up -d` recreated `publish`, restart
 `nginx-fpm-gateway`, or the API answers `502`:
@@ -197,18 +162,3 @@ e.g. `ghcr.io/nextcloud-publish/publish:1.2.3`. Both images have these tags:
 | `main` | the newest build of `main` |
 | `<branch>` | the newest build of a pull request from that branch; `/` becomes `-` |
 | `sha-<commit>` | the build of one commit |
-
-### Change the RabbitMQ password
-
-Set the new `RABBITMQ_PASSWORD` in `.env`, hash it as in step 3 and replace the hash in
-`rabbitmq/definitions.json`. RabbitMQ reads the file only when it starts, and then replaces the
-stored password, also in an existing `rabbitmq-data` volume. `down` and `up` recreate every
-container, so `nginx-fpm-gateway` also finds the new `publish`:
-
-```bash
-docker compose down
-```
-
-```bash
-docker compose up -d
-```

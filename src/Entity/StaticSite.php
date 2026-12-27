@@ -52,13 +52,6 @@ final class StaticSite
     public private(set) \DateTimeImmutable $updatedAt;
 
     /**
-     * The values startOperation() replaced, kept in memory only for undoOperation().
-     *
-     * @var array{status: StaticSiteStatus, buildId: ?Uuid}|null
-     */
-    private ?array $beforeOperation = null;
-
-    /**
      * Sets updatedAt to now before each insert and update.
      *
      * @return void
@@ -79,25 +72,8 @@ final class StaticSite
      */
     public function startOperation(?Uuid $buildId = null): void
     {
-        $this->beforeOperation = ['status' => $this->status, 'buildId' => $this->buildId];
         $this->status = StaticSiteStatus::Pending;
         $this->buildId = $buildId ?? $this->buildId;
-    }
-
-    /**
-     * Puts back the values the last startOperation() replaced, for an operation that could not be enqueued.
-     *
-     * @return void
-     * @throws \LogicException if startOperation() was not called on this instance
-     */
-    public function undoOperation(): void
-    {
-        if ($this->beforeOperation === null) {
-            throw new \LogicException('No operation to undo.');
-        }
-
-        ['status' => $this->status, 'buildId' => $this->buildId] = $this->beforeOperation;
-        $this->beforeOperation = null;
     }
 
     /**
